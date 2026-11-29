@@ -30,11 +30,11 @@ for dir in "$root/var/lib/apt/lists" "$root/var/cache/apt" "$root/var/log"; do
     find "$dir" -type d -exec touch -r "$apt_conf/90kw" {} +
 done
 rm -f -- "$dpkg/available" "$dpkg/"*-old
-cat > "$apt_conf/99loop-shell" <<'EOF'
+cat > "$apt_conf/99mola" <<'EOF'
 Dir::Cache::pkgcache "";
 Dir::Cache::srcpkgcache "";
 EOF
-touch -r "$apt_conf/90kw" "$apt_conf/99loop-shell" "$apt_conf" "$dpkg"
+touch -r "$apt_conf/90kw" "$apt_conf/99mola" "$apt_conf" "$dpkg"
 
 image=$work/debian.erofs
 echo "Repacking the Debian image..."

@@ -1,4 +1,4 @@
-package loopshell
+package shell
 
 import (
 	"path/filepath"

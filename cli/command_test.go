@@ -5,12 +5,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/adrianliechti/loop-shell"
+	"github.com/adrianliechti/mola/shell"
 )
 
 func TestEmbeddedHelp(t *testing.T) {
 	var out bytes.Buffer
-	c := Command{Name: "mytool shell", Config: loopshell.Config{Stdout: &out}}
+	c := Command{Name: "mytool shell", Config: shell.Config{Stdout: &out}}
 	code, err := c.Run(t.Context(), []string{"--help"})
 	if err != nil || code != 0 || !strings.Contains(out.String(), "Usage: mytool shell [") {
 		t.Fatalf("help returned %d, %v: %s", code, err, &out)

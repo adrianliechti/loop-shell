@@ -1,4 +1,4 @@
-package loopshell
+package shell
 
 import (
 	"compress/gzip"
@@ -20,14 +20,14 @@ var kernelGZIP string
 
 func stateDir(dir string) (string, error) {
 	if dir == "" {
-		dir = os.Getenv("LOOP_SHELL_HOME")
+		dir = os.Getenv("MOLA_HOME")
 	}
 	if dir == "" {
 		base, err := os.UserHomeDir()
 		if err != nil {
 			return "", err
 		}
-		dir = filepath.Join(base, ".loop")
+		dir = filepath.Join(base, ".mola")
 	}
 	return dir, os.MkdirAll(dir, 0700)
 }

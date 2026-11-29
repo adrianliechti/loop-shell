@@ -1,2 +1,4 @@
-/loop-shell
-/loop-shell.exe
+/mola
+/mola.exe
+/dist/
+.DS_Store

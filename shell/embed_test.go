@@ -1,4 +1,4 @@
-package loopshell_test
+package shell_test
 
 import (
 	"bytes"
@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/adrianliechti/loop-shell"
+	"github.com/adrianliechti/mola/shell"
 )
 
 func TestEmbeddedSession(t *testing.T) {
@@ -21,11 +21,11 @@ func TestEmbeddedSession(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
 	var output bytes.Buffer
-	cfg := loopshell.Config{
+	cfg := shell.Config{
 		HomeDir: t.TempDir(), StateDir: t.TempDir(), Dir: "/tmp",
 		Stdin: strings.NewReader("from caller"), Stdout: &output, Stderr: &output,
 	}
-	code, err := loopshell.Run(ctx, cfg, "bash", "-c",
+	code, err := shell.Run(ctx, cfg, "bash", "-c",
 		`cat > "$HOME/shared" && pwd && echo diagnostic >&2 && exit 23`)
 	if err != nil || code != 23 || !strings.Contains(output.String(), "/tmp\n") || !strings.Contains(output.String(), "diagnostic\n") {
 		t.Fatalf("Run returned %d, %v with output %q", code, err, &output)
@@ -59,8 +59,8 @@ func TestCancelWithOpenInput(t *testing.T) {
 			cancel()
 		}
 	}()
-	cfg := loopshell.Config{HomeDir: t.TempDir(), StateDir: t.TempDir(), Stdin: r, Stdout: output}
-	_, err = loopshell.Run(ctx, cfg, "bash", "-c", "printf R; sleep 300")
+	cfg := shell.Config{HomeDir: t.TempDir(), StateDir: t.TempDir(), Stdin: r, Stdout: output}
+	_, err = shell.Run(ctx, cfg, "bash", "-c", "printf R; sleep 300")
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("Run returned %v", err)
 	}

@@ -15,7 +15,7 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	if os.Getenv("LOOP_SHELL_TEST_CLI") == "1" {
+	if os.Getenv("MOLA_TEST_CLI") == "1" {
 		main()
 		return
 	}
@@ -35,7 +35,7 @@ func guestCommand(t *testing.T, state, home string, args ...string) *exec.Cmd {
 	}
 	cmd := exec.CommandContext(ctx, exe, append([]string{"--home", home}, args...)...)
 	cmd.Dir = home
-	cmd.Env = append(os.Environ(), "LOOP_SHELL_TEST_CLI=1", "LOOP_SHELL_HOME="+state, "TERM=xterm",
+	cmd.Env = append(os.Environ(), "MOLA_TEST_CLI=1", "MOLA_HOME="+state, "TERM=xterm",
 		"UNKERNEL_DISTRO=", "UNKERNEL_DIR=", "UNKERNEL_KERNEL=")
 	return cmd
 }
@@ -70,7 +70,7 @@ if [[ $2 == true ]]; then
     ln -s "$HOME/shared" shared-link
     test "$(cat shared-link)" = after
 fi
-printf persistent | sudo -n tee /var/tmp/loop-shell-test >/dev/null
+printf persistent | sudo -n tee /var/tmp/mola-test >/dev/null
 printf diagnostic >&2
 exit 37`
 	file := "file with ' and $ and spaces"
@@ -119,7 +119,7 @@ exit 37`
 			t.Fatalf("host symlink %q: %v", data, err)
 		}
 	}
-	next := guestCommand(t, state, home, "--", "cat", "/var/tmp/loop-shell-test")
+	next := guestCommand(t, state, home, "--", "cat", "/var/tmp/mola-test")
 	data, err = next.CombinedOutput()
 	if err != nil || string(data) != "persistent" {
 		t.Fatalf("second boot %q: %v", data, err)

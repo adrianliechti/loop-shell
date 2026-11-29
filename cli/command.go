@@ -1,4 +1,4 @@
-// Package cli embeds the loop-shell command line in another Go application.
+// Package cli embeds the mola command line in another Go application.
 package cli
 
 import (
@@ -9,7 +9,7 @@ import (
 	"os"
 	"path"
 
-	"github.com/adrianliechti/loop-shell"
+	"github.com/adrianliechti/mola/shell"
 	"github.com/sirupsen/logrus"
 )
 
@@ -85,10 +85,10 @@ var errHelp = errors.New("help")
 
 // Command embeds the standalone shell's argument syntax in another CLI.
 // Name appears in help, and Config supplies defaults for the session.
-// The zero value uses the name "loop-shell" and the process standard streams.
+// The zero value uses the name "mola" and the process standard streams.
 type Command struct {
 	Name   string
-	Config loopshell.Config
+	Config shell.Config
 }
 
 // Run parses shell arguments and returns the guest exit code or a launcher error.
@@ -106,7 +106,7 @@ func (c Command) Run(ctx context.Context, args []string) (int, error) {
 	o, err := parse(args)
 	if errors.Is(err, errHelp) {
 		if c.Name == "" {
-			c.Name = "loop-shell"
+			c.Name = "mola"
 		}
 		if _, err := fmt.Fprintf(c.Config.Stdout, usage+"\n", c.Name); err != nil {
 			return 1, err
@@ -122,5 +122,5 @@ func (c Command) Run(ctx context.Context, args []string) (int, error) {
 	if o.dir != "" {
 		c.Config.Dir = o.dir
 	}
-	return loopshell.Run(ctx, c.Config, o.command...)
+	return shell.Run(ctx, c.Config, o.command...)
 }

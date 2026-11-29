@@ -16,7 +16,7 @@ import (
 
 func TestInteractiveBash(t *testing.T) {
 	home := t.TempDir()
-	if err := os.WriteFile(filepath.Join(home, ".bashrc"), []byte("PS1='loop-test> '\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(home, ".bashrc"), []byte("PS1='mola-test> '\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	cmd := guestCommand(t, t.TempDir(), home)
@@ -46,7 +46,7 @@ func TestInteractiveBash(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	expect("loop-test> ")
+	expect("mola-test> ")
 	send("stty size\r")
 	expect("30 90\r\n")
 	if err = pty.Setsize(f, &pty.Winsize{Rows: 42, Cols: 110}); err != nil {
@@ -55,15 +55,15 @@ func TestInteractiveBash(t *testing.T) {
 	// Wait in the guest until it receives the asynchronous resize.
 	send("until [ \"$(stty size)\" = '42 110' ]; do sleep 0.1; done; printf 'SIZE-%s\\n' ready\r")
 	expect("SIZE-ready\r\n")
-	expect("loop-test> ")
+	expect("mola-test> ")
 	// Signal the test only after Bash has given the child the foreground.
 	send("sh -c 'printf \"JOB-%s\\n\" started; exec sleep 30'\r")
 	expect("JOB-started\r\n")
 	send("\x03")
-	expect("loop-test> ")
+	expect("mola-test> ")
 	send("printf 'STATUS-%d\\n' \"$?\"\r")
 	expect("STATUS-130\r\n")
-	expect("loop-test> ")
+	expect("mola-test> ")
 	send("exit 23\r")
 	err = cmd.Wait()
 	var exit *exec.ExitError

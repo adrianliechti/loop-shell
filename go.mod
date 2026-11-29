@@ -1,9 +1,9 @@
-module github.com/adrianliechti/loop-shell
+module github.com/adrianliechti/mola
 
 go 1.26.0
 
 require (
-	github.com/adrianliechti/go-unkernel v0.0.0-20261129140131-58a2a1a45925
+	github.com/adrianliechti/go-unkernel v0.0.0-20261129182506-9dbf0440bcf6
 	github.com/creack/pty v1.1.24
 	github.com/gofrs/flock v0.13.1
 	github.com/hugelgupf/p9 v0.5.1

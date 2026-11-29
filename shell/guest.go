@@ -1,4 +1,4 @@
-package loopshell
+package shell
 
 import (
 	"bytes"
@@ -134,9 +134,9 @@ func runGuest(parent context.Context, root *os.Root, cfg Config, command []strin
 	var log bytes.Buffer
 	files := map[string][]byte{
 		"kw/layer/usr/local/sbin/": nil, "kw/layer/usr/local/sbin/kw-init": initScript,
-		"loop-config": sessionConfig(cfg.Dir, command, terminal), "loop-launch": launchScript,
-		"etc/inittab": []byte("::sysinit:/bin/sh /loop-rescue\n"),
-		"loop-rescue": []byte("echo 'Could not mount Debian' >&2\n/bin/busybox cat /run/kw-base >&2\nexec /bin/busybox halt -f\n"),
+		"mola-config": sessionConfig(cfg.Dir, command, terminal), "mola-launch": launchScript,
+		"etc/inittab": []byte("::sysinit:/bin/sh /mola-rescue\n"),
+		"mola-rescue": []byte("echo 'Could not mount Debian' >&2\n/bin/busybox cat /run/kw-base >&2\nexec /bin/busybox halt -f\n"),
 	}
 	err = unkernel.Run(ctx, unkernel.Config{
 		Kernel:    kernel,
@@ -157,7 +157,7 @@ func runGuest(parent context.Context, root *os.Root, cfg Config, command []strin
 	var b [64]byte
 	n, _ := status.ReadAt(b[:], 0)
 	line, _, _ := strings.Cut(string(b[:n]), "\n")
-	number, ok := strings.CutPrefix(line, "loop-shell ")
+	number, ok := strings.CutPrefix(line, "mola ")
 	code, err := strconv.Atoi(number)
 	if !ok || err != nil || code < 0 || code > 255 {
 		return 1, errors.New("Debian stopped before reporting a session exit status\n" + strings.TrimSpace(log.String()))

@@ -1,5 +1,5 @@
-// Package loopshell runs commands in an embedded Debian system with a live host home.
-package loopshell
+// Package shell runs commands in an embedded Debian system with a live host home.
+package shell
 
 import (
 	"context"
@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/adrianliechti/loop-shell/internal/hostfs"
+	"github.com/adrianliechti/mola/internal/hostfs"
 	"golang.org/x/term"
 )
 
@@ -24,7 +24,7 @@ type Config struct {
 	// host working directory into the share, falling back to /home/user.
 	Dir string
 	// StateDir holds the writable Debian disk and session lock. The default
-	// is LOOP_SHELL_HOME or, when unset, .loop under the host user's home.
+	// is MOLA_HOME or, when unset, .mola under the host user's home.
 	StateDir string
 
 	// Stdin, Stdout, and Stderr carry guest I/O. A nil input supplies EOF,

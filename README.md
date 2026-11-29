@@ -1,17 +1,17 @@
-# loop-shell
+# mola
 
-Run Debian Bash on macOS, Linux, or Windows with an ARM64 or x86-64 processor. The Go executable boots an ARM64 Debian guest using the shared `go-unkernel` runtime. Your host home is mounted read-write at `/home/user`. Files you create, edit, rename, or delete there change immediately on the host.
+Mola runs Debian Bash on macOS, Linux, or Windows with an ARM64 or x86-64 processor. The Go executable boots an ARM64 Debian guest using the shared `go-unkernel` runtime. Your host home is mounted read-write at `/home/user`. Files you create, edit, rename, or delete there change immediately on the host.
 
 ## Build and run
 
 Use Go 1.26 or later. The build fetches the pinned `github.com/adrianliechti/go-unkernel` module.
 
 ```sh
-go build -trimpath -ldflags=-s ./cmd/loop-shell
-./loop-shell
+go build -trimpath -ldflags=-s .
+./mola
 ```
 
-On Windows, run `.\loop-shell.exe` from PowerShell. The executable contains both the kernel and the read-only Debian filesystem. You can copy it to another machine with the same OS and CPU and start Bash offline on the first launch. The guest reads Debian directly from the executable.
+On Windows, run `.\mola.exe` from PowerShell. The executable contains both the kernel and the read-only Debian filesystem. You can copy it to another machine with the same OS and CPU and start Bash offline on the first launch. The guest reads Debian directly from the executable.
 
 Run `sudo apt update` before looking up or installing new packages in a fresh guest. The bundled image starts with empty APT package lists and disables APT's generated binary caches. Package lists fetched with `apt update` are kept on the writable guest disk.
 
@@ -19,13 +19,13 @@ If you launch from inside your host home, Bash opens in the matching directory. 
 
 ## Embed in a Go CLI
 
-Import `github.com/adrianliechti/loop-shell/cli` to add a shell subcommand with the same flags and terminal behavior as the standalone executable. After your CLI has consumed the subcommand name, pass the remaining arguments to `Run`.
+Import `github.com/adrianliechti/mola/cli` to add a shell subcommand with the same flags and terminal behavior as the standalone executable. After your CLI has consumed the subcommand name, pass the remaining arguments to `Run`.
 
 ```go
 import (
     "context"
 
-    "github.com/adrianliechti/loop-shell/cli"
+    "github.com/adrianliechti/mola/cli"
 )
 
 func runShell(ctx context.Context, args []string) (int, error) {
@@ -37,19 +37,19 @@ For example, `mytool shell` opens Bash and `mytool shell -c 'exit 7'` returns ex
 
 The standalone executable runs quietly. To do the same in an embedding CLI, call `cli.QuietLogs()` once in your application's `main`. This discards output from the process-wide standard Logrus logger, including the Windows startup warning about `/etc/resolv.conf`. Bash output and errors returned by `Run` still reach the caller.
 
-To run a specific command or capture output, import the root package and call `loopshell.Run` directly.
+To run a specific command or capture output, import `github.com/adrianliechti/mola/shell` and call `shell.Run` directly.
 
 ```go
 import (
     "bytes"
     "context"
 
-    "github.com/adrianliechti/loop-shell"
+    "github.com/adrianliechti/mola/shell"
 )
 
 func debianVersion(ctx context.Context) (string, int, error) {
     var out bytes.Buffer
-    code, err := loopshell.Run(ctx, loopshell.Config{Stdout: &out}, "cat", "/etc/debian_version")
+    code, err := shell.Run(ctx, shell.Config{Stdout: &out}, "cat", "/etc/debian_version")
     return out.String(), code, err
 }
 ```
@@ -59,25 +59,35 @@ func debianVersion(ctx context.Context) (string, int, error) {
 ## Commands and storage
 
 ```sh
-./loop-shell -- uname -m
-./loop-shell -c 'printf "%s\n" "$HOME" "$PWD"'
-printf 'hello\n' | ./loop-shell -- tr a-z A-Z
-./loop-shell --cd /tmp
-./loop-shell --home .
+./mola -- uname -m
+./mola -c 'printf "%s\n" "$HOME" "$PWD"'
+printf 'hello\n' | ./mola -- tr a-z A-Z
+./mola --cd /tmp
+./mola --home .
 ```
 
 Use `--home DIR` to mount a specific host directory as the guest home. Terminal sessions support Bash history, job control, and window resizing. Piped commands preserve stdin, stdout, stderr, and the guest exit code.
 
 The home mount uses 9P on the guest's private network and accesses files with the host account's permissions. Directory listings skip entries whose metadata the host denies, including protected Windows profile junctions such as `Application Data`. Filename case and available permission bits follow the host filesystem.
 
-Debian files outside the mounted home and temporary filesystems persist on a 4 GiB sparse disk at `~/.loop/data.ext4` (`%USERPROFILE%\.loop\data.ext4` on Windows). One session can use a given disk at a time. On upgrade, the first launch moves the old default disk there if the new location has no disk.
+Debian files outside the mounted home and temporary filesystems persist on a 4 GiB sparse disk at `~/.mola/data.ext4` (`%USERPROFILE%\.mola\data.ext4` on Windows). One session can use a given disk at a time.
 
 | Setting | Purpose |
 | --- | --- |
-| `LOOP_SHELL_HOME` | Override the default `.loop` directory in your user profile for the writable guest disk and session state. |
+| `MOLA_HOME` | Override the default `.mola` directory in your user profile for the writable guest disk and session state. |
 | `UNKERNEL_DISTRO` | Use an existing compatible `debian.erofs`. |
 | `UNKERNEL_KERNEL` | Override the embedded kernel bundle. |
 | `UNKERNEL_DIR` | Use a built upstream unkernel checkout for the kernel and Debian image. |
+
+## Reach a host service
+
+Inside Debian, use `host.containers.internal` to reach services listening on the host's `127.0.0.1`. For an HTTP server on host port 8080, run the following from your host shell.
+
+```sh
+./mola -- curl http://host.containers.internal:8080/
+```
+
+`host.docker.internal` is an alias for the same address. Inside Debian, `localhost` refers to the guest itself.
 
 ## Tests
 
@@ -90,6 +100,6 @@ Download the original `debian.erofs` from the upstream release named in the pinn
 ```sh
 go mod download github.com/adrianliechti/go-unkernel
 module=$(go list -m -f '{{.Dir}}' github.com/adrianliechti/go-unkernel)
-sh assets/rebuild.sh "$module" /path/to/upstream/debian.erofs assets
+sh shell/assets/rebuild.sh "$module" /path/to/upstream/debian.erofs shell/assets
 go test ./...
 ```

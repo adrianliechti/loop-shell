@@ -1,4 +1,4 @@
-package loopshell
+package shell
 
 import (
 	"context"
@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/adrianliechti/go-unkernel"
-	"github.com/adrianliechti/loop-shell/internal/hostfs"
+	"github.com/adrianliechti/mola/internal/hostfs"
 	"github.com/hugelgupf/p9/p9"
 	"golang.org/x/term"
 )

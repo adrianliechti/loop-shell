@@ -7,7 +7,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/adrianliechti/loop-shell/cli"
+	"github.com/adrianliechti/mola/cli"
 )
 
 func main() {
@@ -16,7 +16,7 @@ func main() {
 	code, err := (cli.Command{}).Run(ctx, os.Args[1:])
 	stop()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "loop-shell:", err)
+		fmt.Fprintln(os.Stderr, "mola:", err)
 	}
 	os.Exit(code)
 }
