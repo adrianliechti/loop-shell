@@ -27,7 +27,7 @@ func hostAttributes(fi fs.FileInfo, a *p9.Attr, _ *p9.AttrMask) {
 
 func (n *node) StatFS() (p9.FSStat, error) {
 	var st unix.Statfs_t
-	if err := unix.Statfs(n.root.Name(), &st); err != nil {
+	if err := unix.Statfs(n.s.Root.Name(), &st); err != nil {
 		return p9.FSStat{}, err
 	}
 	return p9.FSStat{Type: uint32(st.Type), BlockSize: uint32(st.Bsize), Blocks: st.Blocks,

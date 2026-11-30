@@ -73,13 +73,18 @@ type services struct {
 	stdout, stderr <-chan error
 }
 
-func (s *services) start(ctx context.Context, cancel context.CancelCauseFunc, n *unkernel.Network, root *os.Root, cfg Config, terminal *os.File) error {
-	server := p9.NewServer(hostfs.Home{Root: root})
-	_, err := s.serve(ctx, n, 564, func(c net.Conn) error { return server.Handle(c, c) })
-	if err != nil {
-		return err
+// sharePort serves mounts[i]: the home on the standard 9P port, then drives.
+func sharePort(i int) uint16 { return 564 + uint16(i) }
+
+func (s *services) start(ctx context.Context, cancel context.CancelCauseFunc, n *unkernel.Network, mounts []hostfs.Mount, cfg Config, terminal *os.File) error {
+	for i, m := range mounts {
+		server := p9.NewServer(&hostfs.Share{Mount: m, All: mounts})
+		_, err := s.serve(ctx, n, sharePort(i), func(c net.Conn) error { return server.Handle(c, c) })
+		if err != nil {
+			return err
+		}
 	}
-	_, err = s.serve(ctx, n, 10000, func(c net.Conn) error {
+	_, err := s.serve(ctx, n, 10000, func(c net.Conn) error {
 		var err error
 		if f, ok := cfg.Stdin.(*os.File); ok {
 			err = copyFileInput(ctx, c, f)

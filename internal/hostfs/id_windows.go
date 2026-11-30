@@ -25,7 +25,7 @@ func fileID(n *node, fi fs.FileInfo) (uint64, error) {
 	f := n.file
 	if f == nil {
 		var err error
-		f, err = n.root.Open(n.path)
+		f, err = n.s.Root.Open(n.path)
 		// Some profile junctions and ACL-protected files permit listing
 		// metadata but deny a read handle. Keep the directory enumerable.
 		if errors.Is(err, fs.ErrPermission) {
@@ -62,7 +62,7 @@ func hostAttributes(fi fs.FileInfo, a *p9.Attr, valid *p9.AttrMask) {
 }
 
 func (n *node) StatFS() (p9.FSStat, error) {
-	dir, err := windows.UTF16PtrFromString(n.root.Name())
+	dir, err := windows.UTF16PtrFromString(n.s.Root.Name())
 	if err != nil {
 		return p9.FSStat{}, err
 	}

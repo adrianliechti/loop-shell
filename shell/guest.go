@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/adrianliechti/go-unkernel"
+	"github.com/adrianliechti/mola/internal/hostfs"
 	"github.com/gofrs/flock"
 	"golang.org/x/term"
 )
@@ -24,9 +25,17 @@ var launchScript []byte
 
 func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
 
-func sessionConfig(dir string, command []string, terminal *os.File) []byte {
+func sessionConfig(dir string, mounts []hostfs.Mount, command []string, terminal *os.File) []byte {
 	var s strings.Builder
 	fmt.Fprintln(&s, "gateway="+quote(unkernel.GatewayIP), "workdir="+quote(dir))
+	// The guest mounts the home itself. List each drive by its 9P port.
+	s.WriteString("drives=(")
+	for i, m := range mounts {
+		if i > 0 {
+			fmt.Fprintf(&s, " [%d]=%s", sharePort(i), quote(m.Guest))
+		}
+	}
+	s.WriteString(" )\n")
 	termName := os.Getenv("TERM")
 	if terminal != nil {
 		if termName == "" {
@@ -47,7 +56,7 @@ func sessionConfig(dir string, command []string, terminal *os.File) []byte {
 	return []byte(s.String())
 }
 
-func runGuest(parent context.Context, root *os.Root, cfg Config, command []string, terminal *os.File) (int, error) {
+func runGuest(parent context.Context, mounts []hostfs.Mount, cfg Config, command []string, terminal *os.File) (int, error) {
 	state, err := stateDir(cfg.StateDir)
 	if err != nil {
 		return 1, err
@@ -128,13 +137,13 @@ func runGuest(parent context.Context, root *os.Root, cfg Config, command []strin
 		network.Close()
 		s.wg.Wait()
 	}()
-	if err := s.start(ctx, cancel, network, root, cfg, terminal); err != nil {
+	if err := s.start(ctx, cancel, network, mounts, cfg, terminal); err != nil {
 		return 1, err
 	}
 	var log bytes.Buffer
 	files := map[string][]byte{
 		"kw/layer/usr/local/sbin/": nil, "kw/layer/usr/local/sbin/kw-init": initScript,
-		"mola-config": sessionConfig(cfg.Dir, command, terminal), "mola-launch": launchScript,
+		"mola-config": sessionConfig(cfg.Dir, mounts, command, terminal), "mola-launch": launchScript,
 		"etc/inittab": []byte("::sysinit:/bin/sh /mola-rescue\n"),
 		"mola-rescue": []byte("echo 'Could not mount Debian' >&2\n/bin/busybox cat /run/kw-base >&2\nexec /bin/busybox halt -f\n"),
 	}

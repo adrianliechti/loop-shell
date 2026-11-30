@@ -20,20 +20,23 @@ func QuietLogs() {
 	logrus.SetOutput(io.Discard)
 }
 
-const usage = `Usage: %[1]s [--home HOST_DIR] [--cd GUEST_DIR] [COMMAND [ARG...]]
+const usage = `Usage: %[1]s [--home HOST_DIR] [--no-drives] [--cd GUEST_DIR] [COMMAND [ARG...]]
        %[1]s [OPTIONS] -c 'BASH SCRIPT' [ARG...]
        %[1]s [OPTIONS] --exec COMMAND [ARG...]
 
-Start Debian Bash with the host home mounted at /home/user.
+Start Debian Bash with the host home mounted at /home/user and, on
+Windows, local drives at /mnt/c, /mnt/d, and so on.
 With no command, Bash reads from the terminal or standard input.
 --home DIR   Share another directory as the guest home.
+--no-drives  Do not mount Windows drives.
 --cd DIR     Start in an absolute Linux directory.
 --           End launcher option processing.`
 
 type options struct {
-	home    string
-	dir     string
-	command []string
+	home     string
+	noDrives bool
+	dir      string
+	command  []string
 }
 
 func parse(args []string) (options, error) {
@@ -42,6 +45,9 @@ func parse(args []string) (options, error) {
 		switch args[0] {
 		case "--help", "-h":
 			return o, errHelp
+		case "--no-drives":
+			o.noDrives = true
+			args = args[1:]
 		case "--home", "--cd":
 			if len(args) < 2 || args[1] == "" {
 				return o, fmt.Errorf("%s needs a directory", args[0])
@@ -118,6 +124,9 @@ func (c Command) Run(ctx context.Context, args []string) (int, error) {
 	}
 	if o.home != "" {
 		c.Config.HomeDir = o.home
+	}
+	if o.noDrives {
+		c.Config.DisableDrives = true
 	}
 	if o.dir != "" {
 		c.Config.Dir = o.dir

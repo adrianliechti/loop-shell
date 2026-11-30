@@ -47,7 +47,7 @@ func TestReaddirProtectedProfileEntries(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	n := &node{root: root, path: "."}
+	n := &node{s: &Share{Mount: Mount{Root: root}}, path: "."}
 	if _, _, err := n.Walk([]string{"Application Data"}); !errors.Is(err, fs.ErrPermission) {
 		t.Fatalf("direct lookup of denied junction: %v", err)
 	}

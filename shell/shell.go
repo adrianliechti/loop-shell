@@ -20,8 +20,13 @@ type Config struct {
 	// HomeDir is the host directory mounted read-write at /home/user.
 	// The default is the host user's home.
 	HomeDir string
+	// DisableDrives skips the local Windows drives that are otherwise
+	// mounted read-write at /mnt/c, /mnt/d, and so on. Other hosts have no
+	// drives to mount.
+	DisableDrives bool
 	// Dir is the absolute Linux working directory. By default Run maps the
-	// host working directory into the share, falling back to /home/user.
+	// host working directory into the home or a drive, falling back to
+	// /home/user.
 	Dir string
 	// StateDir holds the writable Debian disk and session lock. The default
 	// is MOLA_HOME or, when unset, .mola under the host user's home.
@@ -67,6 +72,13 @@ func Run(ctx context.Context, cfg Config, command ...string) (int, error) {
 		return 1, fmt.Errorf("open shared home: %w", err)
 	}
 	defer root.Close()
+	mounts := []hostfs.Mount{{Guest: hostfs.Mountpoint, Root: root}}
+	if !cfg.DisableDrives {
+		for _, m := range hostDrives() {
+			defer m.Root.Close()
+			mounts = append(mounts, m)
+		}
+	}
 	if cfg.Dir == "" {
 		cwd, err := os.Getwd()
 		if err != nil {
@@ -76,7 +88,7 @@ func Run(ctx context.Context, cfg Config, command ...string) (int, error) {
 		if err != nil {
 			return 1, err
 		}
-		cfg.Dir = mappedDir(home, cwd)
+		cfg.Dir = mappedDir(mounts, cwd)
 	}
 	input, _ := cfg.Stdin.(*os.File)
 	output, _ := cfg.Stdout.(*os.File)
@@ -95,13 +107,13 @@ func Run(ctx context.Context, cfg Config, command ...string) (int, error) {
 	if len(command) == 0 {
 		command = []string{"/bin/bash"}
 	}
-	return runGuest(ctx, root, cfg, command, output)
+	return runGuest(ctx, mounts, cfg, command, output)
 }
 
-func mappedDir(home, cwd string) string {
-	rel, err := filepath.Rel(home, cwd)
-	if err != nil || !filepath.IsLocal(rel) {
-		return hostfs.Mountpoint
+// mappedDir prefers the home, listed first, over a drive that contains it.
+func mappedDir(mounts []hostfs.Mount, cwd string) string {
+	if dir, ok := hostfs.GuestPath(mounts, cwd); ok {
+		return dir
 	}
-	return path.Join(hostfs.Mountpoint, filepath.ToSlash(rel))
+	return hostfs.Mountpoint
 }

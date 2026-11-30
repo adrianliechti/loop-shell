@@ -7,7 +7,14 @@ source /run/kw-lower/mola-config
 grep -qx upper=data /run/kw-base || { cat /run/kw-base >&2; exit 1; }
 /usr/lib/kw/rc
 /usr/lib/kw/net
-mount -t 9p -o trans=tcp,port=564,version=9p2000.L,msize=65536,cache=none,noxattr,nodev,nosuid "$gateway" /home/user
+share=trans=tcp,version=9p2000.L,msize=65536,cache=none,noxattr,nodev,nosuid
+mount -t 9p -o "port=564,$share" "$gateway" /home/user
+# A removable drive can disappear after the host opened it. Keep the session.
+for port in "${!drives[@]}"; do
+    mkdir -p "${drives[$port]}"
+    mount -t 9p -o "port=$port,$share" "$gateway" "${drives[$port]}" ||
+        echo "Could not mount ${drives[$port]}" >&2
+done
 export HOME=/home/user USER=user LOGNAME=user SHELL=/bin/bash
 launcher=/run/kw-lower/mola-launch
 if [[ $terminal == yes ]]; then

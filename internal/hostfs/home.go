@@ -1,4 +1,4 @@
-// Package hostfs serves a live host directory to unkernel's Linux 9P client.
+// Package hostfs serves live host directories to unkernel's Linux 9P client.
 package hostfs
 
 import (
@@ -17,15 +17,60 @@ import (
 	"github.com/hugelgupf/p9/p9"
 )
 
+// Mountpoint is where the guest mounts the shared home.
 const Mountpoint = "/home/user"
 
-type Home struct{ Root *os.Root }
+// Mount places a host directory at an absolute Linux path in the guest.
+type Mount struct {
+	Guest string
+	Root  *os.Root
+}
 
-func (h Home) Attach() (p9.File, error) { return &node{root: h.Root, path: "."}, nil }
+// Share serves one mount over 9P.
+type Share struct {
+	Mount
+	// All lists every mount of the session, including this one. Absolute
+	// symlink targets inside any of them are translated between host and
+	// guest paths. Earlier mounts win where host directories overlap.
+	All []Mount
+}
+
+func (s *Share) Attach() (p9.File, error) { return &node{s: s, path: "."}, nil }
+
+// GuestPath maps an absolute host path to the guest through the first mount
+// that contains it.
+func GuestPath(mounts []Mount, host string) (string, bool) {
+	for _, m := range mounts {
+		rel, err := filepath.Rel(m.Root.Name(), host)
+		if err == nil && filepath.IsLocal(rel) {
+			return path.Join(m.Guest, filepath.ToSlash(rel)), true
+		}
+	}
+	return "", false
+}
+
+// hostPath maps an absolute guest path to the host through the mount that
+// contains it. It reports false for a path outside every mount.
+func (s *Share) hostPath(guest string) (Mount, string, bool, error) {
+	clean := path.Clean(guest)
+	for _, m := range s.All {
+		if clean == m.Guest {
+			return m, m.Root.Name(), true, nil
+		}
+		if rel, ok := strings.CutPrefix(clean, m.Guest+"/"); ok {
+			local, err := filepath.Localize(rel)
+			if err != nil {
+				return m, "", true, linux.EINVAL
+			}
+			return m, filepath.Join(m.Root.Name(), local), true, nil
+		}
+	}
+	return Mount{}, "", false, nil
+}
 
 type node struct {
 	templatefs.NoopFile
-	root       *os.Root
+	s          *Share
 	path       string
 	file       *os.File
 	appendMode bool
@@ -40,11 +85,11 @@ func (n *node) child(name string) (*node, error) {
 	if err != nil || name == "." || strings.Contains(name, "/") {
 		return nil, linux.EINVAL
 	}
-	return &node{root: n.root, path: filepath.Join(n.path, local)}, nil
+	return &node{s: n.s, path: filepath.Join(n.path, local)}, nil
 }
 
 func (n *node) Walk(names []string) ([]p9.QID, p9.File, error) {
-	cur := &node{root: n.root, path: n.path}
+	cur := &node{s: n.s, path: n.path}
 	var ids []p9.QID
 	for _, name := range names {
 		child, err := cur.child(name)
@@ -67,7 +112,7 @@ func (n *node) info() (p9.QID, fs.FileInfo, error) {
 	if n.file != nil {
 		fi, err = n.file.Stat()
 	} else {
-		fi, err = n.root.Lstat(n.path)
+		fi, err = n.s.Root.Lstat(n.path)
 	}
 	if err != nil {
 		return p9.QID{}, nil, err
@@ -102,7 +147,7 @@ func (n *node) open(mode p9.OpenFlags, flags int, perm fs.FileMode) (p9.QID, uin
 		flags |= os.O_APPEND
 		n.appendMode = true
 	}
-	f, err := n.root.OpenFile(n.path, flags, perm)
+	f, err := n.s.Root.OpenFile(n.path, flags, perm)
 	if err != nil {
 		return p9.QID{}, 0, err
 	}
@@ -116,7 +161,7 @@ func (n *node) open(mode p9.OpenFlags, flags int, perm fs.FileMode) (p9.QID, uin
 }
 
 func (n *node) Open(mode p9.OpenFlags) (p9.QID, uint32, error) {
-	fi, err := n.root.Lstat(n.path)
+	fi, err := n.s.Root.Lstat(n.path)
 	if err != nil {
 		return p9.QID{}, 0, err
 	}
@@ -156,7 +201,7 @@ func (n *node) Mkdir(name string, perm p9.FileMode, _ p9.UID, _ p9.GID) (p9.QID,
 	if err != nil {
 		return p9.QID{}, err
 	}
-	if err := n.root.Mkdir(c.path, perm.OSMode().Perm()); err != nil {
+	if err := n.s.Root.Mkdir(c.path, perm.OSMode().Perm()); err != nil {
 		return p9.QID{}, err
 	}
 	id, _, err := c.info()
@@ -168,7 +213,7 @@ func (n *node) Readdir(offset uint64, count uint32) (p9.Dirents, error) {
 	defer n.dirMu.Unlock()
 	if offset == 0 || n.entries == nil {
 		var err error
-		n.entries, err = fs.ReadDir(n.root.FS(), filepath.ToSlash(n.path))
+		n.entries, err = fs.ReadDir(n.s.Root.FS(), filepath.ToSlash(n.path))
 		if err != nil {
 			return nil, err
 		}
@@ -182,7 +227,7 @@ func (n *node) Readdir(offset uint64, count uint32) (p9.Dirents, error) {
 		case 0:
 			name, c = ".", n
 		case 1:
-			name, c = "..", &node{root: n.root, path: filepath.Dir(n.path)}
+			name, c = "..", &node{s: n.s, path: filepath.Dir(n.path)}
 		default:
 			name = n.entries[offset-2].Name()
 			var err error
@@ -219,28 +264,26 @@ func (n *node) Symlink(target, name string, _ p9.UID, _ p9.GID) (p9.QID, error) 
 	if err != nil {
 		return p9.QID{}, err
 	}
-	// Translate an absolute link into the share so host applications can
-	// follow it too. Relative links already work in both namespaces.
+	// Translate an absolute link into a shared directory so host
+	// applications can follow it too. Relative links already work in both
+	// namespaces.
 	hostTarget := filepath.FromSlash(target)
-	clean := path.Clean(target)
-	if clean == Mountpoint {
-		hostTarget = n.root.Name()
-	} else if rel, ok := strings.CutPrefix(clean, Mountpoint+"/"); ok {
-		local, err := filepath.Localize(rel)
-		if err != nil {
-			return p9.QID{}, linux.EINVAL
-		}
-		hostTarget = filepath.Join(n.root.Name(), local)
+	m, host, shared, err := n.s.hostPath(target)
+	if err != nil {
+		return p9.QID{}, err
 	}
-	if runtime.GOOS == "windows" && (clean == Mountpoint || strings.HasPrefix(clean, Mountpoint+"/")) {
+	if shared {
+		hostTarget = host
+	}
+	if shared && runtime.GOOS == "windows" && m.Guest == n.s.Guest {
 		// A relative NTFS link works for both files and directories when
 		// created through os.Root.Symlink.
-		hostTarget, err = filepath.Rel(filepath.Join(n.root.Name(), filepath.Dir(c.path)), hostTarget)
+		hostTarget, err = filepath.Rel(filepath.Join(n.s.Root.Name(), filepath.Dir(c.path)), hostTarget)
 		if err != nil {
 			return p9.QID{}, err
 		}
 	}
-	if err := n.root.Symlink(hostTarget, c.path); err != nil {
+	if err := n.s.Root.Symlink(hostTarget, c.path); err != nil {
 		return p9.QID{}, err
 	}
 	id, _, err := c.info()
@@ -248,11 +291,10 @@ func (n *node) Symlink(target, name string, _ p9.UID, _ p9.GID) (p9.QID, error) 
 }
 
 func (n *node) Readlink() (string, error) {
-	target, err := n.root.Readlink(n.path)
+	target, err := n.s.Root.Readlink(n.path)
 	if filepath.IsAbs(target) {
-		rel, err := filepath.Rel(n.root.Name(), target)
-		if err == nil && filepath.IsLocal(rel) {
-			return path.Join(Mountpoint, filepath.ToSlash(rel)), nil
+		if guest, ok := GuestPath(n.s.All, target); ok {
+			return guest, nil
 		}
 	}
 	return filepath.ToSlash(target), err
@@ -262,7 +304,7 @@ func (n *node) Link(target p9.File, name string) error {
 	if err != nil {
 		return err
 	}
-	return n.root.Link(target.(*node).path, c.path)
+	return n.s.Root.Link(target.(*node).path, c.path)
 }
 func (n *node) RenameAt(old string, dir p9.File, name string) error {
 	from, err := n.child(old)
@@ -273,7 +315,7 @@ func (n *node) RenameAt(old string, dir p9.File, name string) error {
 	if err != nil {
 		return err
 	}
-	return n.root.Rename(from.path, to.path)
+	return n.s.Root.Rename(from.path, to.path)
 }
 func (n *node) Renamed(parent p9.File, name string) {
 	n.path = filepath.Join(parent.(*node).path, name)
@@ -283,7 +325,7 @@ func (n *node) UnlinkAt(name string, flags uint32) error {
 	if err != nil {
 		return err
 	}
-	fi, err := n.root.Lstat(c.path)
+	fi, err := n.s.Root.Lstat(c.path)
 	if err != nil {
 		return err
 	}
@@ -293,7 +335,7 @@ func (n *node) UnlinkAt(name string, flags uint32) error {
 	if !fi.IsDir() && flags&0x200 != 0 {
 		return linux.ENOTDIR
 	}
-	return n.root.Remove(c.path)
+	return n.s.Root.Remove(c.path)
 }
 
 func (n *node) SetAttr(mask p9.SetAttrMask, a p9.SetAttr) error {
@@ -304,7 +346,7 @@ func (n *node) SetAttr(mask p9.SetAttrMask, a p9.SetAttr) error {
 		f := n.file
 		if f == nil {
 			var err error
-			f, err = n.root.OpenFile(n.path, os.O_WRONLY, 0)
+			f, err = n.s.Root.OpenFile(n.path, os.O_WRONLY, 0)
 			if err != nil {
 				return err
 			}
@@ -315,7 +357,7 @@ func (n *node) SetAttr(mask p9.SetAttrMask, a p9.SetAttr) error {
 		}
 	}
 	if mask.Permissions {
-		if err := n.root.Chmod(n.path, a.Permissions.OSMode().Perm()); err != nil {
+		if err := n.s.Root.Chmod(n.path, a.Permissions.OSMode().Perm()); err != nil {
 			return err
 		}
 	}
@@ -333,7 +375,7 @@ func (n *node) SetAttr(mask p9.SetAttrMask, a p9.SetAttr) error {
 				at = time.Unix(int64(a.ATimeSeconds), int64(a.ATimeNanoSeconds))
 			}
 		}
-		return n.root.Chtimes(n.path, at, mt)
+		return n.s.Root.Chtimes(n.path, at, mt)
 	}
 	return nil
 }

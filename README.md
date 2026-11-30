@@ -1,6 +1,6 @@
 # mola
 
-Mola runs Debian Bash on macOS, Linux, or Windows with an ARM64 or x86-64 processor. The Go executable boots an ARM64 Debian guest using the shared `go-unkernel` runtime. Your host home is mounted read-write at `/home/user`. Files you create, edit, rename, or delete there change immediately on the host.
+Mola runs Debian Bash on macOS, Linux, or Windows with an ARM64 or x86-64 processor. The Go executable boots an ARM64 Debian guest using the shared `go-unkernel` runtime. Your host home is mounted read-write at `/home/user`. On Windows, local drives are also mounted read-write at `/mnt/c`, `/mnt/d`, and so on. Files you create, edit, rename, or delete there change immediately on the host.
 
 ## Build and run
 
@@ -15,7 +15,7 @@ On Windows, run `.\mola.exe` from PowerShell. The executable contains both the k
 
 Run `sudo apt update` before looking up or installing new packages in a fresh guest. The bundled image starts with empty APT package lists and disables APT's generated binary caches. Package lists fetched with `apt update` are kept on the writable guest disk.
 
-If you launch from inside your host home, Bash opens in the matching directory. For example, starting in `C:\Users\Adrian\src` on Windows opens `/home/user/src`. Starting elsewhere opens `/home/user`. Bash runs as Debian's `user` account with passwordless `sudo`. Type `exit` or press Ctrl-D to close the session.
+If you launch from inside your host home, Bash opens in the matching directory. For example, starting in `C:\Users\Adrian\src` on Windows opens `/home/user/src`. On Windows, starting elsewhere on a local drive opens the matching drive directory, so `D:\src` opens `/mnt/d/src`. Starting anywhere else opens `/home/user`. Bash runs as Debian's `user` account with passwordless `sudo`. Type `exit` or press Ctrl-D to close the session.
 
 ## Embed in a Go CLI
 
@@ -54,7 +54,7 @@ func debianVersion(ctx context.Context) (string, int, error) {
 }
 ```
 
-`Config.HomeDir` selects the host share, `Config.Dir` sets the Linux working directory, and `Config.StateDir` selects a persistent disk directory for your application. Pass `os.Stdin`, `os.Stdout`, and `os.Stderr` for an interactive session. The command adapter supplies these by default.
+`Config.HomeDir` selects the host share, `Config.DisableDrives` leaves out the Windows drives, `Config.Dir` sets the Linux working directory, and `Config.StateDir` selects a persistent disk directory for your application. Pass `os.Stdin`, `os.Stdout`, and `os.Stderr` for an interactive session. The command adapter supplies these by default.
 
 ## Commands and storage
 
@@ -66,9 +66,9 @@ printf 'hello\n' | ./mola -- tr a-z A-Z
 ./mola --home .
 ```
 
-Use `--home DIR` to mount a specific host directory as the guest home. Terminal sessions support Bash history, job control, and window resizing. Piped commands preserve stdin, stdout, stderr, and the guest exit code.
+Use `--home DIR` to mount a specific host directory as the guest home. Use `--no-drives` to keep Windows drives out of `/mnt`. Terminal sessions support Bash history, job control, and window resizing. Piped commands preserve stdin, stdout, stderr, and the guest exit code.
 
-The home mount uses 9P on the guest's private network and accesses files with the host account's permissions. Directory listings skip entries whose metadata the host denies, including protected Windows profile junctions such as `Application Data`. Filename case and available permission bits follow the host filesystem.
+The home and drive mounts use 9P on the guest's private network and accesses files with the host account's permissions. Directory listings skip entries whose metadata the host denies, including protected Windows profile junctions such as `Application Data`. Filename case and available permission bits follow the host filesystem. Mola mounts fixed, removable, and RAM drives that are readable when the session starts. It skips network and optical drives. Absolute symlinks between the home and the drives are translated in both directions.
 
 Debian files outside the mounted home and temporary filesystems persist on a 4 GiB sparse disk at `~/.mola/data.ext4` (`%USERPROFILE%\.mola\data.ext4` on Windows). One session can use a given disk at a time.
 

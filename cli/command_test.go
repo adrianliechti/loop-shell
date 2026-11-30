@@ -18,8 +18,8 @@ func TestEmbeddedHelp(t *testing.T) {
 }
 
 func TestGuestArguments(t *testing.T) {
-	o, err := parse([]string{"--cd", "/tmp", "-c", "echo \"$1\"", "bash", "--help"})
-	if err != nil || o.dir != "/tmp" || strings.Join(o.command, "|") != "/bin/bash|-c|echo \"$1\"|bash|--help" {
+	o, err := parse([]string{"--cd", "/tmp", "--no-drives", "-c", "echo \"$1\"", "bash", "--help"})
+	if err != nil || o.dir != "/tmp" || !o.noDrives || strings.Join(o.command, "|") != "/bin/bash|-c|echo \"$1\"|bash|--help" {
 		t.Fatalf("parse: %#v %v", o, err)
 	}
 	for _, args := range [][]string{{"-c"}, {"--cd", "relative"}, {"--home"}, {"--exec"}} {
