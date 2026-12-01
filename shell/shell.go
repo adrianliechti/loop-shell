@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/adrianliechti/mola/internal/hostfs"
+	"github.com/adrianliechti/mola/internal/worker"
 	"golang.org/x/term"
 )
 
@@ -28,8 +29,8 @@ type Config struct {
 	// host working directory into the home or a drive, falling back to
 	// /home/user.
 	Dir string
-	// StateDir holds the writable Debian disk and session lock. The default
-	// is MOLA_HOME or, when unset, .mola under the host user's home.
+	// StateDir selects the shared Debian guest and persistent disk. The
+	// default is MOLA_HOME or, when unset, .mola under the host user's home.
 	StateDir string
 
 	// Stdin, Stdout, and Stderr carry guest I/O. A nil input supplies EOF,
@@ -67,28 +68,35 @@ func Run(ctx context.Context, cfg Config, command ...string) (int, error) {
 	if err != nil {
 		return 1, err
 	}
-	root, err := os.OpenRoot(home)
+	cfg.HomeDir = home
+	state, err := stateDir(cfg.StateDir)
 	if err != nil {
-		return 1, fmt.Errorf("open shared home: %w", err)
+		return 1, err
 	}
-	defer root.Close()
-	mounts := []hostfs.Mount{{Guest: hostfs.Mountpoint, Root: root}}
-	if !cfg.DisableDrives {
-		for _, m := range hostDrives() {
-			defer m.Root.Close()
-			mounts = append(mounts, m)
+	state, err = filepath.Abs(state)
+	if err != nil {
+		return 1, err
+	}
+	cfg.StateDir = state
+	settings, err := guestSettingsFor(cfg)
+	if err != nil {
+		return 1, err
+	}
+	mode := worker.FromContext(ctx)
+	if mode == worker.Serve {
+		err := serveWorker(ctx, state, settings, func(reply workerStartup) {
+			writeStartup(os.Stdout, reply)
+			os.Stdout.Close()
+		})
+		if err != nil {
+			return 1, err
 		}
+		return 0, nil
 	}
 	if cfg.Dir == "" {
-		cwd, err := os.Getwd()
-		if err != nil {
+		if err := setWorkingDir(&cfg); err != nil {
 			return 1, err
 		}
-		cwd, err = filepath.EvalSymlinks(cwd)
-		if err != nil {
-			return 1, err
-		}
-		cfg.Dir = mappedDir(mounts, cwd)
 	}
 	input, _ := cfg.Stdin.(*os.File)
 	output, _ := cfg.Stdout.(*os.File)
@@ -107,7 +115,39 @@ func Run(ctx context.Context, cfg Config, command ...string) (int, error) {
 	if len(command) == 0 {
 		command = []string{"/bin/bash"}
 	}
-	return runGuest(ctx, mounts, cfg, command, output)
+	return runSession(ctx, mode, settings, cfg, command, output)
+}
+
+func openMounts(settings guestSettings) ([]hostfs.Mount, error) {
+	root, err := os.OpenRoot(settings.Home)
+	if err != nil {
+		return nil, fmt.Errorf("open shared home: %w", err)
+	}
+	mounts := []hostfs.Mount{{Guest: hostfs.Mountpoint, Root: root}}
+	if !settings.DisableDrives {
+		mounts = append(mounts, hostDrives()...)
+	}
+	return mounts, nil
+}
+
+func setWorkingDir(cfg *Config) error {
+	mounts, err := openMounts(guestSettings{Home: cfg.HomeDir, DisableDrives: cfg.DisableDrives})
+	if err != nil {
+		return err
+	}
+	for _, m := range mounts {
+		defer m.Root.Close()
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	cwd, err = filepath.EvalSymlinks(cwd)
+	if err != nil {
+		return err
+	}
+	cfg.Dir = mappedDir(mounts, cwd)
+	return nil
 }
 
 // mappedDir prefers the home, listed first, over a drive that contains it.

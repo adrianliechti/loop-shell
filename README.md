@@ -54,7 +54,7 @@ func debianVersion(ctx context.Context) (string, int, error) {
 }
 ```
 
-`Config.HomeDir` selects the host share, `Config.DisableDrives` leaves out the Windows drives, `Config.Dir` sets the Linux working directory, and `Config.StateDir` selects a persistent disk directory for your application. Pass `os.Stdin`, `os.Stdout`, and `os.Stderr` for an interactive session. The command adapter supplies these by default.
+`Config.HomeDir` selects the host share, `Config.DisableDrives` leaves out the Windows drives, `Config.Dir` sets the Linux working directory, and `Config.StateDir` selects a persistent disk directory for your application. Pass `os.Stdin`, `os.Stdout`, and `os.Stderr` for an interactive session. The command adapter supplies these by default. If an embedding application starts the shared guest, that application process owns the guest. The standalone executable starts its guest in a separate background process.
 
 ## Commands and storage
 
@@ -68,9 +68,11 @@ printf 'hello\n' | ./mola -- tr a-z A-Z
 
 Use `--home DIR` to mount a specific host directory as the guest home. Use `--no-drives` to keep Windows drives out of `/mnt`. Terminal sessions support Bash history, job control, and window resizing. Piped commands preserve stdin, stdout, stderr, and the guest exit code.
 
-The home and drive mounts use 9P on the guest's private network and accesses files with the host account's permissions. Directory listings skip entries whose metadata the host denies, including protected Windows profile junctions such as `Application Data`. Filename case and available permission bits follow the host filesystem. Mola mounts fixed, removable, and RAM drives that are readable when the session starts. It skips network and optical drives. Absolute symlinks between the home and the drives are translated in both directions.
+The home and drive mounts use 9P on the guest's private network and accesses files with the host account's permissions. Directory listings skip entries whose metadata the host denies, including protected Windows profile junctions such as `Application Data`. Filename case and available permission bits follow the host filesystem. Mola mounts fixed, removable, and RAM drives that are readable when the guest boots. It skips network and optical drives. Absolute symlinks between the home and the drives are translated in both directions.
 
-Debian files outside the mounted home and temporary filesystems persist on a 4 GiB sparse disk at `~/.mola/data.ext4` (`%USERPROFILE%\.mola\data.ext4` on Windows). One session can use a given disk at a time.
+Debian files outside the mounted home and temporary filesystems persist on a 4 GiB sparse disk at `~/.mola/data.ext4` (`%USERPROFILE%\.mola\data.ext4` on Windows).
+
+Run `mola` in two terminals to open two shells in the same Debian guest. They see each other's filesystem changes immediately, including installed packages. Closing either terminal leaves the other shell running. The guest shuts down after the last session exits and reuses the same disk on the next launch. Sessions that share a state directory use the same home mount, drive settings, and Debian image. Set `MOLA_HOME` to a different directory for a separate guest.
 
 | Setting | Purpose |
 | --- | --- |
@@ -91,7 +93,7 @@ Inside Debian, use `host.containers.internal` to reach services listening on the
 
 ## Tests
 
-`go test ./...` checks that the embedded kernel matches the pinned Roomette bundle and verifies the cleaned Debian image against `shell/assets/release.txt`. It boots the image to test the live home mount, streamed commands, and persistence across two boots. On macOS and Linux this also tests interactive Bash in a real pseudoterminal. Use `go test -short ./...` to skip the guest boots.
+`go test ./...` checks that the embedded kernel matches the pinned Roomette bundle and verifies the cleaned Debian image against `shell/assets/release.txt`. It boots the image to test the live home mount, streamed commands, concurrent shells, and persistence across two boots. On macOS and Linux this also tests interactive Bash in a real pseudoterminal. Use `go test -short ./...` to skip the guest boots.
 
 ## Rebuild the bundled assets
 

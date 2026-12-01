@@ -33,7 +33,7 @@ func TestBundledAssetsMatchRelease(t *testing.T) {
 	}
 
 	t.Setenv("ROOMETTE_DISTRO", "")
-	disk, err := openDebianDisk()
+	disk, err := openDebianDisk("")
 	if err != nil {
 		t.Fatal(err)
 	}

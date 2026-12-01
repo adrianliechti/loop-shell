@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -123,5 +124,86 @@ exit 37`
 	data, err = next.CombinedOutput()
 	if err != nil || string(data) != "persistent" {
 		t.Fatalf("second boot %q: %v", data, err)
+	}
+}
+
+func TestConcurrentShells(t *testing.T) {
+	state, home := t.TempDir(), t.TempDir()
+	start := func(script, ready string) (*exec.Cmd, io.WriteCloser) {
+		t.Helper()
+		cmd := guestCommand(t, state, home, "-c", script)
+		cmd.Stderr = os.Stderr
+		in, err := cmd.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := cmd.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if cmd.ProcessState == nil {
+				cmd.Process.Kill()
+				cmd.Wait()
+			}
+		})
+		line, err := bufio.NewReader(out).ReadString('\n')
+		if err != nil || line != ready+"\n" {
+			t.Fatalf("session ready: %q, %v, want %q", line, err, ready)
+		}
+		return cmd, in
+	}
+	resume := func(in io.Writer) {
+		t.Helper()
+		if _, err := fmt.Fprintln(in, "continue"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	finish := func(cmd *exec.Cmd, want int) {
+		t.Helper()
+		var exit *exec.ExitError
+		if err := cmd.Wait(); !errors.As(err, &exit) || exit.ExitCode() != want {
+			t.Fatalf("session exit: %v, want %d", err, want)
+		}
+	}
+
+	first, firstInput := start(`set -eu
+printf first | sudo -n tee /var/tmp/mola-first >/dev/null
+: > "$HOME/mola-appends"
+echo first-ready
+read -r _
+test "$(cat /var/tmp/mola-second)" = second
+for path in /var/tmp/mola-appends "$HOME/mola-appends"; do
+    for ((i = 0; i < 128; i++)); do printf 'first\n'; done >> "$path"
+done
+printf closed | sudo -n tee /var/tmp/mola-first >/dev/null
+exit 17`, "first-ready")
+	second, secondInput := start(`set -eu
+test "$(cat /var/tmp/mola-first)" = first
+printf second | sudo -n tee /var/tmp/mola-second >/dev/null
+echo second-ready
+read -r _
+for path in /var/tmp/mola-appends "$HOME/mola-appends"; do
+    for ((i = 0; i < 128; i++)); do printf 'second\n'; done >> "$path"
+done
+read -r _
+test "$(cat /var/tmp/mola-first)" = closed
+for path in /var/tmp/mola-appends "$HOME/mola-appends"; do
+    test "$(grep -Fxc first "$path")" = 128
+    test "$(grep -Fxc second "$path")" = 128
+done
+exit 29`, "second-ready")
+	resume(firstInput)
+	resume(secondInput)
+	firstInput.Close()
+	finish(first, 17)
+	resume(secondInput)
+	secondInput.Close()
+	finish(second, 29)
+	if _, err := os.Stat(filepath.Join(state, "session.json")); !os.IsNotExist(err) {
+		t.Fatalf("guest endpoint after both shells exit: %v", err)
 	}
 }

@@ -32,8 +32,7 @@ func stateDir(dir string) (string, error) {
 	return dir, os.MkdirAll(dir, 0700)
 }
 
-func openDebianDisk() (roomette.Disk, error) {
-	path := os.Getenv("ROOMETTE_DISTRO")
+func openDebianDisk(path string) (roomette.Disk, error) {
 	if path == "" {
 		image := strings.NewReader(debianImage)
 		return roomette.Disk{Image: image, Size: (image.Size() + 511) &^ 511}, nil

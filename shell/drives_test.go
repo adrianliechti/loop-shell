@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/adrianliechti/mola/internal/hostfs"
+	"github.com/adrianliechti/mola/internal/worker"
 )
 
 // Boot with temporary directories in place of Windows drives.
@@ -45,7 +46,15 @@ test "$(stat -c %u /mnt/c/from-host)" = 1000
 printf guest > /mnt/d/from-guest
 ln -s /mnt/c/from-host ~/link
 test "$(cat ~/link)" = host`
-	code, err := runGuest(ctx, mounts, cfg, []string{"bash", "-c", script}, nil)
+	settings := guestSettings{Home: home}
+	started := make(chan workerStartup, 1)
+	go serveMountedWorker(ctx, cfg.StateDir, settings, func(guestSettings) ([]hostfs.Mount, error) {
+		return mounts, nil
+	}, func(reply workerStartup) { started <- reply })
+	if reply := <-started; reply.Error != "" || reply.Busy {
+		t.Fatalf("start guest: %+v", reply)
+	}
+	code, err := runSession(ctx, worker.InProcess, settings, cfg, []string{"bash", "-c", script}, nil)
 	if err != nil || code != 0 {
 		t.Fatalf("guest returned %d, %v: %s", code, err, &out)
 	}
