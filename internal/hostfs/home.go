@@ -1,4 +1,4 @@
-// Package hostfs serves live host directories to unkernel's Linux 9P client.
+// Package hostfs serves live host directories to the guest's Linux 9P client.
 package hostfs
 
 import (

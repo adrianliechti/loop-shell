@@ -3,7 +3,7 @@ set -eu
 umask 022
 
 if [ "$#" -ne 3 ]; then
-    echo "Usage: $0 GO_UNKERNEL_MODULE UPSTREAM_DEBIAN_EROFS OUTPUT_DIR" >&2
+    echo "Usage: $0 ROOMETTE_MODULE UPSTREAM_DEBIAN_EROFS OUTPUT_DIR" >&2
     exit 2
 fi
 if [ "$(id -u)" -ne 0 ]; then
@@ -14,7 +14,9 @@ fi
 bundle=$1/bundle
 source_image=$2
 output=$3
-read -r tag source_sha < "$bundle/release.txt"
+# Roomette pins no Debian image. The upstream release and checksum come from
+# the release.txt beside this script.
+read -r tag source_sha _ < "$(dirname -- "$0")/release.txt"
 printf '%s  %s\n' "$source_sha" "$source_image" | sha256sum -c -
 
 work=$(mktemp -d)
@@ -43,9 +45,9 @@ mkfs.erofs --quiet --workers=1 -b4096 -Lkwroot -zzstd,level=12 -C65536 \
     -U00000000-0000-0000-0000-000000000000 "$image" "$root"
 fsck.erofs --extract "$image"
 
-gzip -n -9 -c "$bundle/unkernel.wasm" > "$work/unkernel.wasm.gz"
+gzip -n -9 -c "$bundle/roomette.wasm" > "$work/roomette.wasm.gz"
 image_sha=$(sha256sum < "$image")
 printf '%s %s %s\n' "$tag" "$source_sha" "${image_sha%% *}" > "$work/release.txt"
 
 mkdir -p -- "$output"
-mv -- "$image" "$work/unkernel.wasm.gz" "$work/release.txt" "$output/"
+mv -- "$image" "$work/roomette.wasm.gz" "$work/release.txt" "$output/"

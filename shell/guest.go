@@ -11,8 +11,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/adrianliechti/go-unkernel"
 	"github.com/adrianliechti/mola/internal/hostfs"
+	"github.com/adrianliechti/roomette"
 	"github.com/gofrs/flock"
 	"golang.org/x/term"
 )
@@ -27,7 +27,7 @@ func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") +
 
 func sessionConfig(dir string, mounts []hostfs.Mount, command []string, terminal *os.File) []byte {
 	var s strings.Builder
-	fmt.Fprintln(&s, "gateway="+quote(unkernel.GatewayIP), "workdir="+quote(dir))
+	fmt.Fprintln(&s, "gateway="+quote(roomette.GatewayIP), "workdir="+quote(dir))
 	// The guest mounts the home itself. List each drive by its 9P port.
 	s.WriteString("drives=(")
 	for i, m := range mounts {
@@ -77,9 +77,9 @@ func runGuest(parent context.Context, mounts []hostfs.Mount, cfg Config, command
 	if image.File != nil {
 		defer image.File.Close()
 	}
-	kpath := os.Getenv("UNKERNEL_KERNEL")
-	if dir := os.Getenv("UNKERNEL_DIR"); kpath == "" && dir != "" {
-		kpath = filepath.Join(dir, "js", "unkernel.wasm")
+	kpath := os.Getenv("ROOMETTE_KERNEL")
+	if dir := os.Getenv("ROOMETTE_DIR"); kpath == "" && dir != "" {
+		kpath = filepath.Join(dir, "bundle", "roomette.wasm")
 	}
 	kernel, err := loadKernel(kpath)
 	if err != nil {
@@ -104,12 +104,12 @@ func runGuest(parent context.Context, mounts []hostfs.Mount, cfg Config, command
 	}
 	defer os.Remove(status.Name())
 	defer status.Close()
-	disks := []unkernel.Disk{
+	disks := []roomette.Disk{
 		image,
 		// A guest flush does not wait for the drive to empty its cache, which
 		// takes milliseconds on macOS. After a power failure the file system
 		// is still consistent, but the newest writes may be missing.
-		{File: dataFile, Size: dataStat.Size(), Sync: unkernel.SyncOrdered},
+		{File: dataFile, Size: dataStat.Size(), Sync: roomette.SyncOrdered},
 		{File: status, Size: 4096},
 	}
 	if terminal != nil {
@@ -127,7 +127,7 @@ func runGuest(parent context.Context, mounts []hostfs.Mount, cfg Config, command
 	}
 	ctx, cancel := context.WithCancelCause(parent)
 	defer cancel(nil)
-	network, err := unkernel.NewNetwork(ctx)
+	network, err := roomette.NewNetwork(ctx)
 	if err != nil {
 		return 1, err
 	}
@@ -147,7 +147,7 @@ func runGuest(parent context.Context, mounts []hostfs.Mount, cfg Config, command
 		"etc/inittab": []byte("::sysinit:/bin/sh /mola-rescue\n"),
 		"mola-rescue": []byte("echo 'Could not mount Debian' >&2\n/bin/busybox cat /run/kw-base >&2\nexec /bin/busybox halt -f\n"),
 	}
-	err = unkernel.Run(ctx, unkernel.Config{
+	err = roomette.Run(ctx, roomette.Config{
 		Kernel:    kernel,
 		Network:   network,
 		Disks:     disks,

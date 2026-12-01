@@ -9,13 +9,13 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/adrianliechti/go-unkernel"
+	"github.com/adrianliechti/roomette"
 )
 
 //go:embed assets/debian.erofs
 var debianImage string
 
-//go:embed assets/unkernel.wasm.gz
+//go:embed assets/roomette.wasm.gz
 var kernelGZIP string
 
 func stateDir(dir string) (string, error) {
@@ -32,25 +32,22 @@ func stateDir(dir string) (string, error) {
 	return dir, os.MkdirAll(dir, 0700)
 }
 
-func openDebianDisk() (unkernel.Disk, error) {
-	path := os.Getenv("UNKERNEL_DISTRO")
-	if dir := os.Getenv("UNKERNEL_DIR"); path == "" && dir != "" {
-		path = filepath.Join(dir, "vendor", "build", "distro", "debian.erofs")
-	}
+func openDebianDisk() (roomette.Disk, error) {
+	path := os.Getenv("ROOMETTE_DISTRO")
 	if path == "" {
 		image := strings.NewReader(debianImage)
-		return unkernel.Disk{Image: image, Size: (image.Size() + 511) &^ 511}, nil
+		return roomette.Disk{Image: image, Size: (image.Size() + 511) &^ 511}, nil
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return unkernel.Disk{}, err
+		return roomette.Disk{}, err
 	}
 	info, err := f.Stat()
 	if err != nil {
 		f.Close()
-		return unkernel.Disk{}, err
+		return roomette.Disk{}, err
 	}
-	return unkernel.Disk{File: f, Size: (info.Size() + 511) &^ 511, ReadOnly: true}, nil
+	return roomette.Disk{File: f, Size: (info.Size() + 511) &^ 511, ReadOnly: true}, nil
 }
 
 func loadKernel(path string) ([]byte, error) {
@@ -90,7 +87,7 @@ func dataDisk(state string, kernel []byte) (string, error) {
 	if _, err := os.Lstat(path); !os.IsNotExist(err) {
 		return path, err
 	}
-	template, err := unkernel.Section(kernel, "unkernel.datadisk")
+	template, err := roomette.DataDiskTemplate(kernel)
 	if err != nil {
 		return "", err
 	}
@@ -98,6 +95,6 @@ func dataDisk(state string, kernel []byte) (string, error) {
 		if err := sizeSparseDisk(f, 4<<30); err != nil {
 			return err
 		}
-		return unkernel.Seed(f, template)
+		return roomette.Seed(f, template)
 	})
 }

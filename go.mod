@@ -3,7 +3,7 @@ module github.com/adrianliechti/mola
 go 1.26.0
 
 require (
-	github.com/adrianliechti/go-unkernel v0.0.0-20261129182506-9dbf0440bcf6
+	github.com/adrianliechti/roomette v0.0.0-20261201090501-50e1238fcb81
 	github.com/creack/pty v1.1.24
 	github.com/gofrs/flock v0.13.1
 	github.com/hugelgupf/p9 v0.5.1
@@ -24,6 +24,7 @@ require (
 	github.com/miekg/dns v1.1.73 // indirect
 	github.com/pierrec/lz4/v4 v4.1.18 // indirect
 	github.com/u-root/uio v0.0.0-20240224005618-d2acac8f3701 // indirect
+	golang.org/x/arch v0.28.0 // indirect
 	golang.org/x/crypto v0.59.0 // indirect
 	golang.org/x/exp v0.0.0-20231219180239-dc181d75b848 // indirect
 	golang.org/x/net v0.63.0 // indirect

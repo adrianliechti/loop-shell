@@ -1,5 +1,5 @@
 #!/bin/bash
-# PID 1 after unkernel has mounted the Debian overlay.
+# PID 1 after the Roomette initramfs has mounted the Debian overlay.
 set -eu
 bb=/run/kw-lower/bin/busybox
 trap 'echo "Debian session setup failed" >&2; exec "$bb" halt -f' EXIT

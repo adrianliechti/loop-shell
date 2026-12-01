@@ -11,14 +11,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/adrianliechti/go-unkernel"
 	"github.com/adrianliechti/mola/internal/hostfs"
+	"github.com/adrianliechti/roomette"
 	"github.com/hugelgupf/p9/p9"
 	"golang.org/x/term"
 )
 
 // Each service accepts one connection from the private network of one guest.
-func (s *services) serve(ctx context.Context, network *unkernel.Network, port uint16, handler func(net.Conn) error) (<-chan error, error) {
+func (s *services) serve(ctx context.Context, network *roomette.Network, port uint16, handler func(net.Conn) error) (<-chan error, error) {
 	ln, err := network.Listen(port)
 	if err != nil {
 		return nil, err
@@ -76,7 +76,7 @@ type services struct {
 // sharePort serves mounts[i]: the home on the standard 9P port, then drives.
 func sharePort(i int) uint16 { return 564 + uint16(i) }
 
-func (s *services) start(ctx context.Context, cancel context.CancelCauseFunc, n *unkernel.Network, mounts []hostfs.Mount, cfg Config, terminal *os.File) error {
+func (s *services) start(ctx context.Context, cancel context.CancelCauseFunc, n *roomette.Network, mounts []hostfs.Mount, cfg Config, terminal *os.File) error {
 	for i, m := range mounts {
 		server := p9.NewServer(&hostfs.Share{Mount: m, All: mounts})
 		_, err := s.serve(ctx, n, sharePort(i), func(c net.Conn) error { return server.Handle(c, c) })

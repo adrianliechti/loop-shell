@@ -36,7 +36,7 @@ func guestCommand(t *testing.T, state, home string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, exe, append([]string{"--home", home}, args...)...)
 	cmd.Dir = home
 	cmd.Env = append(os.Environ(), "MOLA_TEST_CLI=1", "MOLA_HOME="+state, "TERM=xterm",
-		"UNKERNEL_DISTRO=", "UNKERNEL_DIR=", "UNKERNEL_KERNEL=")
+		"ROOMETTE_DISTRO=", "ROOMETTE_DIR=", "ROOMETTE_KERNEL=")
 	return cmd
 }
 

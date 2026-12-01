@@ -1,10 +1,10 @@
 # mola
 
-Mola runs Debian Bash on macOS, Linux, or Windows with an ARM64 or x86-64 processor. The Go executable boots an ARM64 Debian guest using the shared `go-unkernel` runtime. Your host home is mounted read-write at `/home/user`. On Windows, local drives are also mounted read-write at `/mnt/c`, `/mnt/d`, and so on. Files you create, edit, rename, or delete there change immediately on the host.
+Mola runs Debian Bash on macOS, Linux, or Windows with an ARM64 or x86-64 processor. The Go executable boots an ARM64 Debian guest using the Roomette runtime. Your host home is mounted read-write at `/home/user`. On Windows, local drives are also mounted read-write at `/mnt/c`, `/mnt/d`, and so on. Files you create, edit, rename, or delete there change immediately on the host.
 
 ## Build and run
 
-Use Go 1.26 or later. The build fetches the pinned `github.com/adrianliechti/go-unkernel` module.
+Use Go 1.26 or later. The build fetches the pinned `github.com/adrianliechti/roomette` module.
 
 ```sh
 go build -trimpath -ldflags=-s .
@@ -75,9 +75,9 @@ Debian files outside the mounted home and temporary filesystems persist on a 4 G
 | Setting | Purpose |
 | --- | --- |
 | `MOLA_HOME` | Override the default `.mola` directory in your user profile for the writable guest disk and session state. |
-| `UNKERNEL_DISTRO` | Use an existing compatible `debian.erofs`. |
-| `UNKERNEL_KERNEL` | Override the embedded kernel bundle. |
-| `UNKERNEL_DIR` | Use a built upstream unkernel checkout for the kernel and Debian image. |
+| `ROOMETTE_DISTRO` | Use an existing compatible `debian.erofs`. |
+| `ROOMETTE_KERNEL` | Override the embedded kernel bundle. |
+| `ROOMETTE_DIR` | Load the kernel from a Roomette checkout's `bundle/roomette.wasm`. |
 
 ## Reach a host service
 
@@ -91,15 +91,15 @@ Inside Debian, use `host.containers.internal` to reach services listening on the
 
 ## Tests
 
-`go test ./...` checks that the embedded kernel matches the pinned `go-unkernel` bundle and verifies the cleaned Debian image against its release manifest. It boots the image to test the live home mount, streamed commands, and persistence across two boots. On macOS and Linux this also tests interactive Bash in a real pseudoterminal. Use `go test -short ./...` to skip the guest boots.
+`go test ./...` checks that the embedded kernel matches the pinned Roomette bundle and verifies the cleaned Debian image against `shell/assets/release.txt`. It boots the image to test the live home mount, streamed commands, and persistence across two boots. On macOS and Linux this also tests interactive Bash in a real pseudoterminal. Use `go test -short ./...` to skip the guest boots.
 
 ## Rebuild the bundled assets
 
-Download the original `debian.erofs` from the upstream release named in the pinned Go module's `bundle/release.txt`. Run the following as root on Linux with `erofs-utils` 1.8.6 and `gzip` installed. The script verifies the upstream image checksum, removes APT lists and caches and stale package-manager files, then rebuilds the image and compresses the matching kernel.
+Download the original `debian.erofs` from the upstream unkernel release named in `shell/assets/release.txt`. Roomette pins no Debian image, so that file records the release tag and checksum. Run the following as root on Linux with `erofs-utils` 1.8.6 and `gzip` installed. The script verifies the upstream image checksum, removes APT lists and caches and stale package-manager files, then rebuilds the image and compresses the matching kernel.
 
 ```sh
-go mod download github.com/adrianliechti/go-unkernel
-module=$(go list -m -f '{{.Dir}}' github.com/adrianliechti/go-unkernel)
+go mod download github.com/adrianliechti/roomette
+module=$(go list -m -f '{{.Dir}}' github.com/adrianliechti/roomette)
 sh shell/assets/rebuild.sh "$module" /path/to/upstream/debian.erofs shell/assets
 go test ./...
 ```
