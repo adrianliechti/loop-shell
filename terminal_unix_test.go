@@ -64,6 +64,17 @@ func TestInteractiveBash(t *testing.T) {
 	send("printf 'STATUS-%d\\n' \"$?\"\r")
 	expect("STATUS-130\r\n")
 	expect("mola-test> ")
+	// Exiting tmux's last pane must leave the outer PTY usable.
+	send("tmux -L mola-test -f /dev/null new-session env 'PS1=PANE-\\u-$?> ' bash --noprofile --norc -i\r")
+	expect("PANE-user-0>")
+	send("\x03")
+	expect("PANE-user-130>")
+	send("exit\r")
+	expect("[exited]")
+	expect("mola-test> ")
+	send("printf 'OUTER-%s\\n' ready\r")
+	expect("OUTER-ready\r\n")
+	expect("mola-test> ")
 	send("exit 23\r")
 	err = cmd.Wait()
 	var exit *exec.ExitError

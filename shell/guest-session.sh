@@ -21,7 +21,10 @@ exec 7<"/dev/tcp/$gateway/$stdin_port" 8>"/dev/tcp/$gateway/$stdout_port" 9>"/de
 # A PID namespace ties all descendants (including Bash jobs) to this session.
 # Closing the control socket kills the namespace without affecting other shells.
 # Bash ignores INT and QUIT for async commands. Restore both for the guest job.
-env --default-signal=INT,QUIT unshare --pid --fork --kill-child --mount-proc "${cmd[@]}" <&7 >&8 2>&9 6<&- 7<&- 8>&- 9>&- &
+# Keep a shell as namespace PID 1 to reap orphaned processes. If script
+# adopts the tmux server, its exit can stall the PTY relay.
+env --default-signal=INT,QUIT unshare --pid --fork --kill-child --mount-proc \
+    /bin/bash -c '"$@"; exit $?' mola-init "${cmd[@]}" <&7 >&8 2>&9 6<&- 7<&- 8>&- 9>&- &
 runner=$!
 exec 7<&- 8>&- 9>&-
 (
