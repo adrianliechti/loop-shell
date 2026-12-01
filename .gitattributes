@@ -1,3 +1,2 @@
 *.sh text eol=lf
 *.erofs binary
-*.wasm.gz binary

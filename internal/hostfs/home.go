@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/hugelgupf/p9/fsimpl/templatefs"
@@ -33,6 +34,9 @@ type Share struct {
 	// symlink targets inside any of them are translated between host and
 	// guest paths. Earlier mounts win where host directories overlap.
 	All []Mount
+	// State is shared by all shares of one guest. Without it, the share
+	// has no locks, FIFOs or sockets.
+	State *State
 }
 
 func (s *Share) Attach() (p9.File, error) { return &node{s: s, path: "."}, nil }
@@ -47,6 +51,13 @@ func GuestPath(mounts []Mount, host string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// HostPath maps an absolute guest path to the host through the mount that
+// contains it.
+func HostPath(mounts []Mount, guest string) (string, bool) {
+	_, host, ok, err := (&Share{All: mounts}).hostPath(guest)
+	return host, ok && err == nil
 }
 
 // hostPath maps an absolute guest path to the host through the mount that
@@ -74,6 +85,7 @@ type node struct {
 	path       string
 	file       *os.File
 	appendMode bool
+	locked     atomic.Bool
 	dirMu      sync.Mutex
 	entries    []fs.DirEntry
 }
@@ -127,7 +139,7 @@ func (n *node) GetAttr(_ p9.AttrMask) (p9.QID, p9.AttrMask, p9.Attr, error) {
 		return id, p9.AttrMask{}, p9.Attr{}, err
 	}
 	t := fi.ModTime()
-	attr := p9.Attr{Mode: p9.ModeFromOS(fi.Mode()), UID: 1000, GID: 1000, NLink: 1,
+	attr := p9.Attr{Mode: n.s.State.mode(id.Path, fi), UID: 1000, GID: 1000, NLink: 1,
 		Size: uint64(fi.Size()), BlockSize: 4096, Blocks: uint64(fi.Size()+511) / 512,
 		MTimeSeconds: uint64(t.Unix()), MTimeNanoSeconds: uint64(t.Nanosecond()),
 		CTimeSeconds: uint64(t.Unix()), CTimeNanoSeconds: uint64(t.Nanosecond())}
@@ -184,6 +196,9 @@ func (n *node) Close() error {
 	if n.file == nil {
 		return nil
 	}
+	if n.locked.Load() {
+		n.s.State.closed(n)
+	}
 	return n.file.Close()
 }
 
@@ -205,6 +220,31 @@ func (n *node) Mkdir(name string, perm p9.FileMode, _ p9.UID, _ p9.GID) (p9.QID,
 		return p9.QID{}, err
 	}
 	id, _, err := c.info()
+	return id, err
+}
+
+// Mknod creates a regular file, FIFO or Unix socket. The host keeps an
+// empty file in place of a FIFO or socket while the guest runs.
+func (n *node) Mknod(name string, mode p9.FileMode, _, _ uint32, _ p9.UID, _ p9.GID) (p9.QID, error) {
+	typ := mode.FileType()
+	if typ != p9.ModeRegular && (n.s.State == nil || typ != p9.ModeNamedPipe && typ != p9.ModeSocket) {
+		return p9.QID{}, linux.EPERM
+	}
+	c, err := n.child(name)
+	if err != nil {
+		return p9.QID{}, err
+	}
+	f, err := n.s.Root.OpenFile(c.path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode.Permissions().OSMode())
+	if err != nil {
+		return p9.QID{}, err
+	}
+	if err := f.Close(); err != nil {
+		return p9.QID{}, err
+	}
+	id, fi, err := c.info()
+	if err == nil && typ != p9.ModeRegular {
+		n.s.State.addSpecial(id.Path, special{typ: typ, mtime: fi.ModTime(), root: n.s.Root, path: c.path})
+	}
 	return id, err
 }
 
@@ -253,7 +293,7 @@ func (n *node) Readdir(offset uint64, count uint32) (p9.Dirents, error) {
 			break
 		}
 		offset++
-		out = append(out, p9.Dirent{QID: id, Type: p9.QIDType(p9.ModeFromOS(fi.Mode()) >> 12 & 15), Offset: offset, Name: name})
+		out = append(out, p9.Dirent{QID: id, Type: p9.QIDType(n.s.State.mode(id.Path, fi) >> 12 & 15), Offset: offset, Name: name})
 		count -= size
 	}
 	return out, nil
@@ -315,7 +355,28 @@ func (n *node) RenameAt(old string, dir p9.File, name string) error {
 	if err != nil {
 		return err
 	}
-	return n.s.Root.Rename(from.path, to.path)
+	id, special := from.specialID()
+	if err := n.s.Root.Rename(from.path, to.path); err != nil {
+		return err
+	}
+	if special {
+		n.s.State.moved(id, n.s.Root, to.path)
+	}
+	return nil
+}
+
+// specialID returns the ID of a file that could stand for a FIFO or socket.
+// Other files keep their cost of a lookup, which on Windows opens the file.
+func (n *node) specialID() (uint64, bool) {
+	if n.s.State == nil {
+		return 0, false
+	}
+	fi, err := n.s.Root.Lstat(n.path)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() != 0 {
+		return 0, false
+	}
+	id, _, err := n.info()
+	return id.Path, err == nil
 }
 func (n *node) Renamed(parent p9.File, name string) {
 	n.path = filepath.Join(parent.(*node).path, name)
@@ -335,7 +396,14 @@ func (n *node) UnlinkAt(name string, flags uint32) error {
 	if !fi.IsDir() && flags&0x200 != 0 {
 		return linux.ENOTDIR
 	}
-	return n.s.Root.Remove(c.path)
+	id, special := c.specialID()
+	if err := n.s.Root.Remove(c.path); err != nil {
+		return err
+	}
+	if special {
+		n.s.State.forget(id)
+	}
+	return nil
 }
 
 func (n *node) SetAttr(mask p9.SetAttrMask, a p9.SetAttr) error {

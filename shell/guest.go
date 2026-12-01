@@ -27,6 +27,12 @@ var sessionScript []byte
 //go:embed launch.sh
 var launchScript []byte
 
+//go:embed guest-ports.sh
+var portsScript []byte
+
+//go:embed guest-relay.pl
+var relayScript []byte
+
 const guestControlPort = 10000
 
 type guestSettings struct {
@@ -112,6 +118,9 @@ func (g *guest) run(state string, settings guestSettings, mounts []hostfs.Mount)
 			m.Root.Close()
 		}
 	}()
+	// Runs after the services stop and before the roots close.
+	fsState := hostfs.NewState()
+	defer fsState.Close()
 	image, err := openDebianDisk(settings.Distro)
 	if err != nil {
 		return fmt.Errorf("open Debian image: %w", err)
@@ -119,7 +128,7 @@ func (g *guest) run(state string, settings guestSettings, mounts []hostfs.Mount)
 	if image.File != nil {
 		defer image.File.Close()
 	}
-	kernel, err := loadKernel(settings.Kernel)
+	kernel, err := roomette.KernelBytes(settings.Kernel)
 	if err != nil {
 		return err
 	}
@@ -149,7 +158,7 @@ func (g *guest) run(state string, settings guestSettings, mounts []hostfs.Mount)
 		s.wg.Wait()
 	}()
 	var stopping atomic.Bool
-	if err := s.startGuest(ctx, cancel, network, mounts, g.launch, &stopping); err != nil {
+	if err := s.startGuest(ctx, cancel, network, mounts, fsState, g.launch, &stopping); err != nil {
 		return err
 	}
 	g.network = network
@@ -157,6 +166,7 @@ func (g *guest) run(state string, settings guestSettings, mounts []hostfs.Mount)
 
 	var config strings.Builder
 	fmt.Fprintln(&config, "gateway="+quote(roomette.GatewayIP))
+	fmt.Fprintf(&config, "guest_ip=%s ports_port=%d\n", quote(roomette.GuestIP), guestPortsPort)
 	config.WriteString("drives=(")
 	for i, m := range mounts[1:] {
 		fmt.Fprintf(&config, " [%d]=%s", sharePort(i+1), quote(m.Guest))
@@ -173,10 +183,17 @@ func (g *guest) run(state string, settings guestSettings, mounts []hostfs.Mount)
 			{File: dataFile, Size: stat.Size(), Sync: roomette.SyncOrdered},
 		},
 		InitFiles: map[string][]byte{
-			"kw/layer/usr/local/sbin/": nil, "kw/layer/usr/local/sbin/kw-init": initScript,
-			"mola-config": []byte(config.String()), "mola-session": sessionScript, "mola-launch": launchScript,
-			"etc/inittab": []byte("::sysinit:/bin/sh /mola-rescue\n"),
-			"mola-rescue": []byte("echo 'Could not mount Debian' >&2\n/bin/busybox cat /run/kw-base >&2\nexec /bin/busybox halt -f\n"),
+			"kw/layer/usr/local/bin/":         nil,
+			"kw/layer/usr/local/bin/xdg-open": xdgOpenScript(roomette.GatewayIP, guestOpenPort),
+			"kw/layer/usr/local/sbin/":        nil,
+			"kw/layer/usr/local/sbin/kw-init": initScript,
+			"mola-config":                     []byte(config.String()),
+			"mola-session":                    sessionScript,
+			"mola-launch":                     launchScript,
+			"mola-ports":                      portsScript,
+			"mola-relay":                      relayScript,
+			"etc/inittab":                     []byte("::sysinit:/bin/sh /mola-rescue\n"),
+			"mola-rescue":                     []byte("echo 'Could not mount Debian' >&2\n/bin/busybox cat /run/kw-base >&2\nexec /bin/busybox halt -f\n"),
 		},
 		Console: &log,
 	})

@@ -7,10 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
-
+	"strconv"
 	"testing"
 	"time"
 )
@@ -58,7 +59,7 @@ test "$ID" = debian
 test "$(cat /sys/block/wda/ro)" = 1
 test "$HOME" = /home/user
 test "$(id -u)" = 1000
-test -z "$(find /var/lib/apt/lists /var/cache/apt -type f -print -quit)"
+test -z "$(sudo -n find /var/lib/apt/lists /var/cache/apt -type f -print -quit)"
 apt-config dump | grep -Fqx 'Dir::Cache::srcpkgcache "";'
 apt-config dump | grep -Fqx 'Dir::Cache::pkgcache "";'
 dpkg-query -W bash >/dev/null
@@ -205,5 +206,93 @@ exit 29`, "second-ready")
 	finish(second, 29)
 	if _, err := os.Stat(filepath.Join(state, "session.json")); !os.IsNotExist(err) {
 		t.Fatalf("guest endpoint after both shells exit: %v", err)
+	}
+}
+
+func TestHostIntegration(t *testing.T) {
+	state, home := t.TempDir(), t.TempDir()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	ln.Close()
+	const script = `set -eu
+test "$(hostname)" = mola
+# Debian lacks the host's locale, but keeps its character set.
+test "$LANG" = C.UTF-8
+test "$http_proxy" = http://192.168.127.254:3128
+[[ ,$no_proxy, == *,host.containers.internal,* ]]
+test -d "$XDG_RUNTIME_DIR" -a -O "$XDG_RUNTIME_DIR"
+cd ~
+touch lockfile
+flock -n lockfile -c '! flock -n lockfile true'
+flock -n lockfile true
+mkfifo pipe
+test -p pipe
+echo through-fifo > pipe &
+test "$(cat pipe)" = through-fifo
+rm pipe
+perl -MIO::Socket::UNIX -e '
+    my $s = IO::Socket::UNIX->new(Local => "sock", Listen => 1) or die "bind: $!";
+    if (!fork) { my $c = IO::Socket::UNIX->new(Peer => "sock") or die "connect: $!"; print $c "over-socket\n"; exit }
+    my $c = $s->accept; print scalar <$c>; wait' | grep -qx over-socket
+test -S sock
+# A service on the guest's loopback only, as dev servers often bind.
+/run/kw-lower/bin/busybox nc -lk -s 127.0.0.1 -p "$1" -e sh -c 'read -r _; echo from-guest' &
+echo ready
+read -r _ || :`
+	cmd := guestCommand(t, state, home, "-c", script, "bash", strconv.Itoa(port))
+	cmd.Env = append(cmd.Env, "LANG=de_CH.UTF-8", "http_proxy=http://127.0.0.1:3128", "no_proxy=")
+	cmd.Stderr = os.Stderr
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if cmd.ProcessState == nil {
+			cmd.Process.Kill()
+			cmd.Wait()
+		}
+	}()
+	if line, err := bufio.NewReader(out).ReadString('\n'); err != nil || line != "ready\n" {
+		t.Fatalf("session: %q, %v", line, err)
+	}
+	// The guest reports its ports about once a second.
+	var reply string
+	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+		c, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), time.Second)
+		if err != nil {
+			continue
+		}
+		c.SetDeadline(time.Now().Add(5 * time.Second))
+		fmt.Fprintln(c, "hello")
+		b, _ := io.ReadAll(c)
+		c.Close()
+		if reply = string(b); reply != "" {
+			break
+		}
+	}
+	if reply != "from-guest\n" {
+		t.Fatalf("forwarded port %d replied %q", port, reply)
+	}
+	in.Close()
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("session: %v", err)
+	}
+	// The guest has stopped: its socket's host file is gone, and so is the port.
+	if _, err := os.Lstat(filepath.Join(home, "sock")); !os.IsNotExist(err) {
+		t.Errorf("socket placeholder after the guest stopped: %v", err)
+	}
+	if c, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), time.Second); err == nil {
+		c.Close()
+		t.Errorf("port %d still open after the guest stopped", port)
 	}
 }

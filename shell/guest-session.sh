@@ -5,6 +5,21 @@ exec 6<>"/dev/tcp/$gateway/$2"
 trap 'printf "error at line %d\n" "$LINENO" >&6' EXIT
 IFS= read -r -d '' config <&6
 eval "$config"
+export XDG_RUNTIME_DIR=/run/user/1000 BROWSER=xdg-open LANG=${LANG:-C.UTF-8}
+# A host locale that Debian lacks, such as macOS's LC_CTYPE=UTF-8, would make
+# programs warn on every start. C.UTF-8 keeps the UTF-8 character set.
+available=$(locale -a 2>/dev/null)
+for name in LANG ${!LC_@}; do
+    value=${!name} codeset=
+    locale=${value%%@*}
+    [[ $value == *@* ]] && modifier=@${value#*@} || modifier=
+    if [[ $locale == *.* ]]; then
+        codeset=${locale#*.}
+        codeset=${codeset,,}
+        locale=${locale%%.*}.${codeset//[^a-z0-9]/}
+    fi
+    grep -qxF -- "$locale$modifier" <<<"$available" || export "$name=C.UTF-8"
+done
 
 launcher=/run/kw-lower/mola-launch
 cmd=("$launcher" "$workdir" - 0 0 "${command[@]}")

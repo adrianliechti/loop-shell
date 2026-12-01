@@ -1,10 +1,7 @@
 package shell
 
 import (
-	"compress/gzip"
 	_ "embed"
-	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,11 +9,11 @@ import (
 	"github.com/adrianliechti/roomette"
 )
 
+// The guest's read-only root: Debian, which assets/build.sh builds with
+// Docker from the Dockerfile there. The kernel is the one Roomette embeds.
+//
 //go:embed assets/debian.erofs
 var debianImage string
-
-//go:embed assets/roomette.wasm.gz
-var kernelGZIP string
 
 func stateDir(dir string) (string, error) {
 	if dir == "" {
@@ -47,22 +44,6 @@ func openDebianDisk(path string) (roomette.Disk, error) {
 		return roomette.Disk{}, err
 	}
 	return roomette.Disk{File: f, Size: (info.Size() + 511) &^ 511, ReadOnly: true}, nil
-}
-
-func loadKernel(path string) ([]byte, error) {
-	if path != "" {
-		return os.ReadFile(path)
-	}
-	r, err := gzip.NewReader(strings.NewReader(kernelGZIP))
-	if err != nil {
-		return nil, fmt.Errorf("open embedded kernel: %w", err)
-	}
-	defer r.Close()
-	kernel, err := io.ReadAll(r)
-	if err != nil {
-		return nil, fmt.Errorf("decompress embedded kernel: %w", err)
-	}
-	return kernel, nil
 }
 
 func atomicFile(path string, fill func(*os.File) error) error {

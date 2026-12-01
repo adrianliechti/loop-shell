@@ -15,6 +15,8 @@ On Windows, run `.\mola.exe` from PowerShell. The executable contains both the k
 
 Run `sudo apt update` before looking up or installing new packages in a fresh guest. The bundled image starts with empty APT package lists and disables APT's generated binary caches. Package lists fetched with `apt update` are kept on the writable guest disk.
 
+Each session gets the host's `LANG`, `LANGUAGE`, and `LC_*` settings. A locale that Debian lacks, such as `de_CH.UTF-8` or macOS's `LC_CTYPE=UTF-8`, becomes `C.UTF-8`, which keeps UTF-8 text. Without a host setting, `LANG` is `C.UTF-8`. The proxy variables `http_proxy`, `https_proxy`, `ftp_proxy`, `all_proxy`, and `no_proxy` pass through in either case. A proxy on the host's loopback is reached through the host address, and while a proxy is set, `no_proxy` also lists `localhost`, `127.0.0.1`, and the host names in [Reach a host service](#reach-a-host-service). `XDG_RUNTIME_DIR` is `/run/user/1000`, a directory in guest memory, so sockets that programs such as `gpg-agent` create stay out of the shared home.
+
 If you launch from inside your host home, Bash opens in the matching directory. For example, starting in `C:\Users\Adrian\src` on Windows opens `/home/user/src`. On Windows, starting elsewhere on a local drive opens the matching drive directory, so `D:\src` opens `/mnt/d/src`. Starting anywhere else opens `/home/user`. Bash runs as Debian's `user` account with passwordless `sudo`. Type `exit` or press Ctrl-D to close the session.
 
 ## Embed in a Go CLI
@@ -70,6 +72,8 @@ Use `--home DIR` to mount a specific host directory as the guest home. Use `--no
 
 The home and drive mounts use 9P on the guest's private network and accesses files with the host account's permissions. Directory listings skip entries whose metadata the host denies, including protected Windows profile junctions such as `Application Data`. Filename case and available permission bits follow the host filesystem. Mola mounts fixed, removable, and RAM drives that are readable when the guest boots. It skips network and optical drives. Absolute symlinks between the home and the drives are translated in both directions.
 
+`flock` and `fcntl` record locks work in the mounts, so SQLite databases and lock files there behave as on a Linux disk. The locks coordinate guest processes only, and host programs do not see them. FIFOs and Unix sockets also work. Data passes through the guest kernel, so a host program cannot connect to them. While the guest runs, the host shows an empty file in place of each FIFO or socket. Mola removes these files when the guest shuts down.
+
 Debian files outside the mounted home and temporary filesystems persist on a 4 GiB sparse disk at `~/.mola/data.ext4` (`%USERPROFILE%\.mola\data.ext4` on Windows).
 
 Run `mola` in two terminals to open two shells in the same Debian guest. They see each other's filesystem changes immediately, including installed packages. Closing either terminal leaves the other shell running. The guest shuts down after the last session exits and reuses the same disk on the next launch. Sessions that share a state directory use the same home mount, drive settings, and Debian image. Set `MOLA_HOME` to a different directory for a separate guest.
@@ -91,17 +95,25 @@ Inside Debian, use `host.containers.internal` to reach services listening on the
 
 `host.docker.internal` is an alias for the same address. Inside Debian, `localhost` refers to the guest itself.
 
+## Reach a guest service
+
+Mola checks the guest's listening TCP ports about once a second and opens each one on the host's `127.0.0.1` and, where available, `::1`. This includes services bound only to the guest's own loopback, which many development servers use by default. For a server started in Debian on port 3000, open `http://localhost:3000/` on the host. A port that a host program already serves is left alone. Forwarding ends when the service stops listening or the guest shuts down.
+
+## Open files and links on the host
+
+`xdg-open` in Debian opens an `http`, `https`, or `mailto` link in the host's default application. It opens files and directories in the shared home and drives the same way, so `xdg-open .` shows the current directory in Finder or Explorer. `BROWSER` is set to `xdg-open` for programs that read it, such as Python's `webbrowser`. Files outside the shared directories and other kinds of links are refused.
+
 ## Tests
 
-`go test ./...` checks that the embedded kernel matches the pinned Roomette bundle and verifies the cleaned Debian image against `shell/assets/release.txt`. It boots the image to test the live home mount, streamed commands, concurrent shells, and persistence across two boots. On macOS and Linux this also tests interactive Bash in a real pseudoterminal. Use `go test -short ./...` to skip the guest boots.
+`go test ./...` checks that the Debian image matches the checksum in `shell/assets/debian.erofs.sha256`. It boots the image to test the live home mount, streamed commands, concurrent shells, persistence across two boots, and the host integration: locks, FIFOs, and sockets in the home, the forwarded environment, and a guest port reached from the host. On macOS and Linux this also tests interactive Bash in a real pseudoterminal. Use `go test -short ./...` to skip the guest boots.
 
 ## Rebuild the bundled assets
 
-Download the original `debian.erofs` from the upstream unkernel release named in `shell/assets/release.txt`. Roomette pins no Debian image, so that file records the release tag and checksum. Run the following as root on Linux with `erofs-utils` 1.8.6 and `gzip` installed. The script verifies the upstream image checksum, removes APT lists and caches and stale package-manager files, then rebuilds the image and compresses the matching kernel.
+`shell/assets/Dockerfile` builds the Debian image from the official `debian:trixie-slim` image for ARM64 and Debian packages from snapshot.debian.org. Both are pinned, so a rebuild produces the same file. The slim image leaves out documentation, man pages, and translations. On top of it the build adds the command-line tools, the `user` account with passwordless `sudo`, and the APT settings described above. To add a package, put its name in `PACKAGES`. To pick up newer packages, move `DEBIAN_SNAPSHOT` to a later date.
+
+`build.sh` runs the build with Docker, then writes `debian.erofs` and its checksum. The kernel is the one embedded in the pinned Roomette module, so updating Roomette with `go get` updates it too. Docker must be able to run ARM64 Linux programs, which it does natively on Apple silicon and ARM64 Linux and through emulation elsewhere.
 
 ```sh
-go mod download github.com/adrianliechti/roomette
-module=$(go list -m -f '{{.Dir}}' github.com/adrianliechti/roomette)
-sh shell/assets/rebuild.sh "$module" /path/to/upstream/debian.erofs shell/assets
+shell/assets/build.sh
 go test ./...
 ```

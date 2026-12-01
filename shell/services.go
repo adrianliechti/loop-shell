@@ -15,7 +15,6 @@ import (
 
 	"github.com/adrianliechti/mola/internal/hostfs"
 	"github.com/adrianliechti/roomette"
-	"github.com/hugelgupf/p9/p9"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -52,15 +51,23 @@ func (s *services) serve(ctx context.Context, network *roomette.Network, port ui
 
 func sharePort(i int) uint16 { return 564 + uint16(i) }
 
-func (s *services) startGuest(ctx context.Context, cancel context.CancelCauseFunc, n *roomette.Network, mounts []hostfs.Mount, launch <-chan uint16, stopping *atomic.Bool) error {
+func (s *services) startGuest(ctx context.Context, cancel context.CancelCauseFunc, n *roomette.Network, mounts []hostfs.Mount, state *hostfs.State, launch <-chan uint16, stopping *atomic.Bool) error {
 	for i, m := range mounts {
-		server := p9.NewServer(&hostfs.Share{Mount: m, All: mounts})
-		_, _, err := s.serve(ctx, n, sharePort(i), func(c net.Conn) error { return server.Handle(c, c) })
+		share := &hostfs.Share{Mount: m, All: mounts, State: state}
+		_, _, err := s.serve(ctx, n, sharePort(i), func(c net.Conn) error { return share.Serve(c) })
 		if err != nil {
 			return err
 		}
 	}
-	_, _, err := s.serve(ctx, n, guestControlPort, func(c net.Conn) error {
+	if _, _, err := s.serve(ctx, n, guestPortsPort, func(c net.Conn) error { return forwardPorts(ctx, n, c) }); err != nil {
+		return err
+	}
+	opener, err := n.Listen(guestOpenPort)
+	if err != nil {
+		return err
+	}
+	s.wg.Go(func() { serveOpen(ctx, opener, mounts) })
+	_, _, err = s.serve(ctx, n, guestControlPort, func(c net.Conn) error {
 		for {
 			select {
 			case port := <-launch:
@@ -93,6 +100,8 @@ type sessionRequest struct {
 	Terminal bool
 	Size     windowSize
 	Command  [][]byte
+	// Env holds NAME=value settings from the host, such as LANG.
+	Env []string
 }
 
 func (g *guest) session(request sessionRequest, in io.Reader, ch ssh.Channel, requests <-chan *ssh.Request) (int, error) {
@@ -153,6 +162,12 @@ func (g *guest) session(request sessionRequest, in io.Reader, ch ssh.Channel, re
 	}
 	var config strings.Builder
 	fmt.Fprintf(&config, "workdir=%s\nexport TERM=%s\n", quote(string(request.Dir)), quote(request.Term))
+	for _, kv := range request.Env {
+		// The guest evaluates the names, so only plain names pass.
+		if name, value, ok := strings.Cut(kv, "="); ok && envName.MatchString(name) && !strings.ContainsRune(value, 0) {
+			fmt.Fprintf(&config, "export %s=%s\n", name, quote(value))
+		}
+	}
 	fmt.Fprintf(&config, "stdin_port=%d stdout_port=%d stderr_port=%d\n", stdin, stdout, stderr)
 	if request.Terminal {
 		fmt.Fprintf(&config, "terminal=yes rows=%d cols=%d\n", request.Size.Rows, request.Size.Cols)
